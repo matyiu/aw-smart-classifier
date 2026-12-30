@@ -19,7 +19,9 @@ BENCH_DRIVE_DIR="${BENCH_DRIVE_DIR:-/content/drive/MyDrive/aw-bench}"
 BIN_DIR="${BENCH_DRIVE_DIR}/bin"
 MODEL_CACHE_DIR="${BENCH_DRIVE_DIR}/models"
 RESULT_DIR="${BENCH_DRIVE_DIR}/results"
-LOCAL_MODEL_DIR="${BENCH_LOCAL_MODEL_DIR:-/content/aw-models}"
+LOCAL_MODEL_DIR="${BENCH_LOCAL_MODEL_DIR:-$([[ -d /content ]] && echo /content/aw-models || echo /tmp/aw-models)}"
+LOCAL_BIN_DIR="${BENCH_LOCAL_BIN_DIR:-$([[ -d /content ]] && echo /content/aw-bench-bin || echo /tmp/aw-bench-bin)}"
+LOCAL_LLAMA_DIR="${BENCH_LOCAL_LLAMA_DIR:-$([[ -d /content ]] && echo /content/aw-llama-bin || echo /tmp/aw-llama-bin)}"
 DATASET_PATH="${BENCH_DATASET_PATH:-${REPO_ROOT}/testdata/benchmark_dataset.json}"
 
 BENCH_RUNS="${BENCH_RUNS:-5}"
@@ -55,12 +57,33 @@ fi
 
 # Exhaustive 4-model matrix (default: primary b12 / q4_0 config per model).
 # Set BENCH_EXTRA_CONFIGS=1 to also include the extra Qwen3.5-2B b12/q8_0 & b16/q4_0 sweeps.
-MODELS=(
+ALL_MODELS=(
   "qwen35-4b|unsloth/Qwen3.5-4B-GGUF|Q4_K_M"
   "qwen35-2b|unsloth/Qwen3.5-2B-GGUF|Q4_K_M"
   "granite-4.2-3b|ibm-granite/granite-4.2-3b-GGUF|Q4_K_M"
   "phi-4-mini|unsloth/Phi-4-mini-instruct-GGUF|Q4_K_M"
 )
+
+MODELS=()
+if [[ -n "${BENCH_MODELS:-}" ]]; then
+  # Comma- or space-separated subset of slugs (e.g. "qwen35-4b,qwen35-2b" for 2x T4 sharding).
+  read -r -a FILTER_ARR <<< "${BENCH_MODELS//,/ }"
+  for entry in "${ALL_MODELS[@]}"; do
+    IFS='|' read -r s _ _ <<< "$entry"
+    for want in "${FILTER_ARR[@]}"; do
+      if [[ "$s" == "$want" ]]; then
+        MODELS+=("$entry")
+        break
+      fi
+    done
+  done
+  if (( ${#MODELS[@]} == 0 )); then
+    echo "error: BENCH_MODELS='${BENCH_MODELS}' matched no known model slugs" >&2
+    exit 1
+  fi
+else
+  MODELS=("${ALL_MODELS[@]}")
+fi
 
 mkdir -p "$BIN_DIR" "$MODEL_CACHE_DIR" "$RESULT_DIR" "$LOCAL_MODEL_DIR"
 
@@ -123,8 +146,7 @@ if [[ "$DOWNLOAD_ONLY" == "--download-only" ]]; then
   exit 0
 fi
 
-# Copy pre-built Go version binaries from Drive FUSE to local SSD so +x always works.
-LOCAL_BIN_DIR="/content/aw-bench-bin"
+# Copy pre-built Go version binaries from cache/Drive FUSE to local SSD so +x always works.
 mkdir -p "$LOCAL_BIN_DIR"
 for ver in "${VERSIONS[@]}"; do
   src_bin="${BIN_DIR}/aw-bench-${ver}"
@@ -138,7 +160,7 @@ for ver in "${VERSIONS[@]}"; do
 done
 
 ensure_llama_server() {
-  local local_llama_dir="/content/aw-llama-bin"
+  local local_llama_dir="$LOCAL_LLAMA_DIR"
   local host_cuda=""
   host_cuda="$(nvidia-smi 2>/dev/null | sed -n 's/.*CUDA Version: \([0-9]*\)\..*/\1/p' | head -n 1 || true)"
   if [[ -x "${local_llama_dir}/llama-server" ]]; then

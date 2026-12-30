@@ -142,12 +142,16 @@ ensure_llama_server() {
   local host_cuda=""
   host_cuda="$(nvidia-smi 2>/dev/null | sed -n 's/.*CUDA Version: \([0-9]*\)\..*/\1/p' | head -n 1 || true)"
   if [[ -x "${local_llama_dir}/llama-server" ]]; then
-    if [[ -z "$host_cuda" ]] || { [[ -f "${local_llama_dir}/.cuda-major" ]] && [[ "$(cat "${local_llama_dir}/.cuda-major")" == "$host_cuda" ]]; }; then
+    if ! ls "${local_llama_dir}"/libcudart.so.* >/dev/null 2>&1; then
+      echo "[cuda] Missing cudart libs in ${local_llama_dir}, re-extracting..." >&2
+      rm -rf "$local_llama_dir"
+    elif [[ -z "$host_cuda" ]] || { [[ -f "${local_llama_dir}/.cuda-major" ]] && [[ "$(cat "${local_llama_dir}/.cuda-major")" == "$host_cuda" ]]; }; then
       echo "${local_llama_dir}/llama-server"
       return 0
+    else
+      echo "[cuda] Replacing cached llama-server in ${local_llama_dir} to match CUDA ${host_cuda}.x..." >&2
+      rm -rf "$local_llama_dir"
     fi
-    echo "[cuda] Replacing cached llama-server in ${local_llama_dir} to match CUDA ${host_cuda}.x..." >&2
-    rm -rf "$local_llama_dir"
   fi
   if command -v llama-server >/dev/null 2>&1; then
     command -v llama-server
@@ -233,18 +237,16 @@ def extract_archive(archive_path: Path, dest: Path):
     else:
         with tarfile.open(archive_path, "r:*") as tf:
             tf.extractall(dest, filter="data")
-    # Flatten single nested directory if present
-    for found in dest.rglob("llama-server"):
-        if found.is_file() and found.parent != dest:
-            for item in found.parent.iterdir():
-                target = dest / item.name
-                if target.exists():
-                    if target.is_dir():
-                        shutil.rmtree(target)
-                    else:
-                        target.unlink()
-                shutil.move(str(item), str(target))
-            break
+    # Flatten any nested subdirectories (covers both llama-server and cudart-only archives).
+    for found in list(dest.rglob("*")):
+        if found.parent != dest and (found.is_file() or found.is_symlink()):
+            target = dest / found.name
+            if target.exists() or target.is_symlink():
+                if target.is_dir() and not target.is_symlink():
+                    shutil.rmtree(target)
+                else:
+                    target.unlink()
+            shutil.move(str(found), str(target))
 
 def download(url: str, dest: Path, headers: dict):
     if dest.exists() and dest.stat().st_size > 0:
@@ -265,18 +267,16 @@ gh_token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
 if gh_token:
     headers["Authorization"] = f"Bearer {gh_token}"
 
-# Prefer already-cached archives on Drive matching the host CUDA major version.
+# Reuse cached cuda-12.8 / cuda-* archives on Drive (nvidia driver 580+ is backward compatible).
 cached_main = sorted(
     p for p in cache_dir.iterdir()
     if p.is_file() and "llama-" in p.name.lower() and "cuda" in p.name.lower()
-    and (not wanted_cuda or f"cuda-{wanted_cuda}" in p.name.lower())
     and not p.name.lower().startswith("cudart-")
     and p.name.lower().endswith((".tar.gz", ".tgz", ".zip"))
 )
 cached_cudart = sorted(
     p for p in cache_dir.iterdir()
     if p.is_file() and p.name.lower().startswith("cudart-")
-    and (not wanted_cuda or f"cuda-{wanted_cuda}" in p.name.lower())
     and p.name.lower().endswith((".tar.gz", ".tgz", ".zip"))
 )
 

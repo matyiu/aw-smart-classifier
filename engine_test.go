@@ -30,6 +30,7 @@ func TestBuildLlamaArgs(t *testing.T) {
 			want: []string{
 				"-m", "/models/qwen.gguf",
 				"--no-mmproj",
+				"-np", "1",
 				"-c", "4096",
 				"-ngl", "40",
 				"-fa", "off",
@@ -51,6 +52,7 @@ func TestBuildLlamaArgs(t *testing.T) {
 				"--hf-repo", "unsloth/Qwen3.5-2B-GGUF",
 				"--hf-file", "Qwen3.5-2B-Q4_K_M.gguf",
 				"--no-mmproj",
+				"-np", "1",
 				"-c", "2048",
 				"-ngl", "99",
 				"-fa", "on",
@@ -67,6 +69,7 @@ func TestBuildLlamaArgs(t *testing.T) {
 			want: []string{
 				"-hf", defaultLlamaModel,
 				"--no-mmproj",
+				"-np", "1",
 				"-c", "2048",
 				"-ngl", "99",
 				"-fa", "on",

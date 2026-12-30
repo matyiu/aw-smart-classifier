@@ -563,6 +563,7 @@ func BuildLlamaArgs(cfg EngineConfig, port int) []string {
 	}
 	args = append(args,
 		"--no-mmproj",
+		"-np", "1",
 		"-c", strconv.Itoa(cfg.CtxSize),
 		"-ngl", strconv.Itoa(cfg.GPULayers),
 		"-fa", cfg.FlashAttn,
@@ -735,7 +736,9 @@ func (e *LlamaServerEngine) CompleteJSON(ctx context.Context, systemPrompt, user
 			{"role": "system", "content": systemPrompt},
 			{"role": "user", "content": userPrompt},
 		},
-		"temperature": 0,
+		"temperature":    0,
+		"repeat_penalty": 1.1,
+		"max_tokens":     1536,
 		"response_format": map[string]any{
 			"type": "json_schema",
 			"json_schema": map[string]any{

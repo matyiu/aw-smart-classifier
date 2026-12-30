@@ -145,24 +145,49 @@ func RunBatches(ctx context.Context, eng Engine, mode string, categories [][]str
 		}
 		batches++
 
-		sysPrompt, userPrompt := BuildPrompts(mode, categories, items[i:end])
-		raw, err := eng.CompleteJSON(ctx, sysPrompt, userPrompt, schema)
+		props, used, err := runBatchWithSplit(ctx, eng, mode, categories, items[i:end], schema)
 		if err != nil {
 			return all, batches, fmt.Errorf("batch %d: %w", batches, err)
 		}
-
-		var env proposalEnvelope
-		cleaned := stripLLMWrapper(raw)
-		if err := json.Unmarshal([]byte(cleaned), &env); err != nil {
-			return all, batches, fmt.Errorf("batch %d decode JSON: %w", batches, err)
+		if used > 1 {
+			batches += used - 1
 		}
-		all = append(all, env.Proposals...)
+		all = append(all, props...)
 		elapsed := time.Since(start).Seconds()
-		eta := (elapsed / float64(batches)) * float64(totalBatches-batches)
-		fmt.Fprintf(os.Stderr, "[%s] batch %d/%d (%d/%d items) | el %.1fs | eta %.1fs\n", mode, batches, totalBatches, end, len(items), elapsed, eta)
+		doneItems := end
+		eta := (elapsed / float64(doneItems)) * float64(len(items)-doneItems)
+		fmt.Fprintf(os.Stderr, "[%s] batch %d/%d (%d/%d items) | el %.1fs | eta %.1fs\n", mode, batches, totalBatches, doneItems, len(items), elapsed, eta)
 	}
 
 	return all, batches, nil
+}
+
+func runBatchWithSplit(ctx context.Context, eng Engine, mode string, categories [][]string, batch []ItemSummary, schema json.RawMessage) ([]Proposal, int, error) {
+	sysPrompt, userPrompt := BuildPrompts(mode, categories, batch)
+	raw, err := eng.CompleteJSON(ctx, sysPrompt, userPrompt, schema)
+	if err != nil {
+		return nil, 1, err
+	}
+
+	var env proposalEnvelope
+	cleaned := stripLLMWrapper(raw)
+	if err := json.Unmarshal([]byte(cleaned), &env); err == nil {
+		return env.Proposals, 1, nil
+	} else if len(batch) <= 1 {
+		return nil, 1, fmt.Errorf("decode JSON: %w", err)
+	}
+
+	mid := len(batch) / 2
+	fmt.Fprintf(os.Stderr, "  [retry] splitting truncated/invalid batch of %d -> %d + %d\n", len(batch), mid, len(batch)-mid)
+	left, lb, lerr := runBatchWithSplit(ctx, eng, mode, categories, batch[:mid], schema)
+	if lerr != nil {
+		return nil, 1 + lb, lerr
+	}
+	right, rb, rerr := runBatchWithSplit(ctx, eng, mode, categories, batch[mid:], schema)
+	if rerr != nil {
+		return nil, 1 + lb + rb, rerr
+	}
+	return append(left, right...), lb + rb, nil
 }
 
 func normalizePatternForCheck(pattern string) string {

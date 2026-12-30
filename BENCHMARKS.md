@@ -6,6 +6,9 @@ All sweeps are evaluated on the 500-item synthetic benchmark (`testdata/benchmar
 
 Raw per-run JSON files are stored locally under `.cache/eval-*.json` (gitignored).
 
+> [!WARNING]
+> **Single-run limitation (`n = 1`):** Every benchmark number below comes from a **single run** per configuration. Even at `temperature: 0`, minor runtime variance (GPU clocks, batch splits, floating-point nondeterminism) can produce small fluctuations or **outliers**. Before locking final model/flag decisions or publishing claims, run **multiple replicates** (e.g. `n = 3–5`) and report the **median / mean** with spread (**IQR / standard deviation**).
+
 ---
 
 ## v1 — Baseline Prompt (LLM Outputs Category + Regex + Reason)
@@ -70,7 +73,30 @@ Raw per-run JSON files are stored locally under `.cache/eval-*.json` (gitignored
 
 ---
 
+## v3 — Optional `--explain` Flag (Default: `none`) — In Progress
+
+**Date:** 2026-12-30  
+**Commit:** `3325f8e`  
+**Flags:** identical to v2 (`--engine llama-server --ctx 4096 --fa on --no-mmproj -np 1`), plus `--explain none` (removes `reason` property from JSON schema by default; supports `none`, `before`, `after`).
+
+Completed runs so far (`Qwen3.5-4B`, `Phi-4-mini`, and `granite-4.2-3b` are still running in `aw-bench-v3`):
+
+| Model | Batch | Cache | Exact | Accept | Top-Level | Action | Must-Match | FP | Missing | Elapsed | Speed vs v2 | Speed vs v1 |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `unsloth/Qwen3.5-2B-GGUF:Q4_K_M` | 12 | `q4_0` | 14.4% | **18.0%** | 27.2% | 32.6% | 56.4% | 1.4% | 14.4% | 240.08s | **+22.0%** | **+33.9%** |
+| `unsloth/Qwen3.5-2B-GGUF:Q4_K_M` | 12 | `q8_0` | 14.0% | 17.8% | **27.8%** | **42.4%** | 59.4% | 1.2% | **8.2%** | 252.15s | +19.5% | +33.5% |
+| `unsloth/Qwen3.5-2B-GGUF:Q4_K_M` | 16 | `q4_0` | 12.0% | 15.6% | 26.8% | 34.2% | **59.6%** | **1.0%** | 13.2% | **238.60s** | +18.3% | +23.9% |
+| `unsloth/Qwen3.5-4B-GGUF:Q4_K_M` | 12 | `q4_0` | *pending* | *pending* | *pending* | *pending* | *pending* | *pending* | *pending* | *running* | — | — |
+| `unsloth/Phi-4-mini-instruct-GGUF:Q4_K_M` | 12 | `q4_0` | *pending* | *pending* | *pending* | *pending* | *pending* | *pending* | *pending* | *pending* | — | — |
+| `ibm-granite/granite-4.2-3b-GGUF:Q4_K_M` | 12 | `q4_0` | *pending* | *pending* | *pending* | *pending* | *pending* | *pending* | *pending* | *pending* | — | — |
+
+### Early Takeaways (v3 — 2B only)
+1. **Consistent big speedup:** removing `reason` shaved **`18.3%–22.0%`** off v2 (**`23.9%–33.9%`** off v1), completing all 500 items in **`~4.0 min`** on `2B`.
+2. **Much lower `Missing`:** dropped **`6.8–12.0 pts`** vs. v2 (down to **`8.2%`** on `q8_0`).
+3. **`b12` + `q4_0` remains the best 2B config:** highest Accept (`18.0%`) in `240.1s` (within `1.5s` of `b16` and `12s` faster than `q8_0`).
+
+---
+
 ## Planned Versions
-- **v3:** Optional `--explain` flag (`none` default | `before` | `after`) — full 6-run sweep with `none`.
 - **v4:** Strict JSON schema `category` `enum` + `"NEW"` sentinel + zero-missing enforcement — full 6-run sweep.
-- **v5:** Clean statistical A/B test on v4 comparing fresh **`none` → `before` → `after`**.
+- **v5:** Clean statistical A/B test on v4 comparing fresh **`none` → `before` → `after`** (ideally with repeated runs per config).

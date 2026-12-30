@@ -1,0 +1,5 @@
+aw-smart-classifier
+*.log
+*.json
+!testdata/*.json
+.cache/

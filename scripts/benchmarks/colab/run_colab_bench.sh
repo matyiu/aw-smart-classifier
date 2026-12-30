@@ -316,10 +316,14 @@ PY
 wait_for_health() {
   local url="$1"
   local pid="$2"
+  local log_file="${3:-}"
   local tries=0
   while (( tries < 180 )); do
     if ! kill -0 "$pid" >/dev/null 2>&1; then
       echo "error: llama-server exited prematurely (pid ${pid})" >&2
+      if [[ -n "$log_file" && -f "$log_file" ]]; then
+        tail -n 30 "$log_file" | sed 's/^/    | /' >&2
+      fi
       return 1
     fi
     if curl -fsS "${url}/health" >/dev/null 2>&1; then
@@ -329,6 +333,9 @@ wait_for_health() {
     tries=$((tries + 1))
   done
   echo "error: timed out waiting for llama-server at ${url}/health" >&2
+  if [[ -n "$log_file" && -f "$log_file" ]]; then
+    tail -n 30 "$log_file" | sed 's/^/    | /' >&2
+  fi
   return 1
 }
 
@@ -404,11 +411,17 @@ for entry in "${MODELS[@]}"; do
 
     drive_gguf="$(download_model_gguf "$slug" "$repo" "$quant")"
     local_gguf="${LOCAL_MODEL_DIR}/$(basename "$drive_gguf")"
-    if [[ ! -s "$local_gguf" ]]; then
-      echo "[copy] ${drive_gguf} -> ${local_gguf}"
-      cp "$drive_gguf" "$local_gguf"
+    drive_size="$(stat -c%s "$drive_gguf")"
+    local_size=0
+    [[ -f "$local_gguf" ]] && local_size="$(stat -c%s "$local_gguf")"
+    if [[ "$local_size" -ne "$drive_size" ]]; then
+      echo "[copy] ${drive_gguf} (${drive_size} bytes) -> ${local_gguf}"
+      rm -f "$local_gguf" "${local_gguf}.part"
+      cp "$drive_gguf" "${local_gguf}.part"
+      mv -f "${local_gguf}.part" "$local_gguf"
     fi
 
+    server_log="${LOCAL_MODEL_DIR}/llama-server-${slug}-${cache_type}.log"
     echo "[server] ${slug} | slots=${BENCH_SLOTS} | ctx/slot=${BENCH_CTX_PER_SLOT} (total=${TOTAL_CTX}) | kv=${cache_type}"
     LLAMA_LIB_DIR="$(dirname "$LLAMA_BIN")"
     LD_LIBRARY_PATH="${LLAMA_LIB_DIR}:${LD_LIBRARY_PATH:-}" "$LLAMA_BIN" \
@@ -422,10 +435,10 @@ for entry in "${MODELS[@]}"; do
       -ctv "$cache_type" \
       --host 127.0.0.1 \
       --port "$BENCH_PORT" \
-      >"${LOCAL_MODEL_DIR}/llama-server-${slug}-${cache_type}.log" 2>&1 &
+      >"$server_log" 2>&1 &
     SERVER_PID=$!
 
-    wait_for_health "$BASE_URL" "$SERVER_PID"
+    wait_for_health "$BASE_URL" "$SERVER_PID" "$server_log"
 
     echo "[sweep] Running ${#pending_cmds[@]} pending jobs (max ${BENCH_SLOTS} parallel)..."
     active=0

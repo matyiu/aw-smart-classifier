@@ -73,27 +73,28 @@ Raw per-run JSON files are stored locally under `.cache/eval-*.json` (gitignored
 
 ---
 
-## v3 — Optional `--explain` Flag (Default: `none`) — In Progress
+## v3 — Optional `--explain` Flag (Default: `none`)
 
 **Date:** 2026-12-30  
 **Commit:** `3325f8e`  
 **Flags:** identical to v2 (`--engine llama-server --ctx 4096 --fa on --no-mmproj -np 1`), plus `--explain none` (removes `reason` property from JSON schema by default; supports `none`, `before`, `after`).
 
-Completed runs so far (`Qwen3.5-4B`, `Phi-4-mini`, and `granite-4.2-3b` are still running in `aw-bench-v3`):
+| Model | Batch | Cache | Exact | Accept | Top-Level | Action | Regex | Must-Match | FP | Missing | Elapsed | Items/s | Speed vs v2 | Speed vs v1 |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`unsloth/Qwen3.5-4B-GGUF:Q4_K_M`** | 12 | `q4_0` | **64.6%** (-7.0%) | **75.0%** (-4.4%) | **85.4%** (-2.4%) | **71.4%** | **100.0%** | **64.6%** | 1.4% | **0.0%** | 417.97s | 1.20 | **+40.6%** | **+42.4%** |
+| `ibm-granite/granite-4.2-3b-GGUF:Q4_K_M` | 12 | `q4_0` | 17.8% (-1.0%) | 23.0% (0.0%) | 36.8% (-0.2%) | 61.2% | 80.0% | 54.2% | 1.2% | 20.0% | 350.54s | 1.43 | **+44.5%** | **+53.5%** |
+| `unsloth/Qwen3.5-2B-GGUF:Q4_K_M` | 12 | `q4_0` | 14.4% (+1.6%) | 18.0% (+2.4%) | 27.2% (+5.6%) | 32.6% | 85.6% | 56.4% | 1.4% | 14.4% | 240.08s | 2.08 | +22.0% | +33.9% |
+| `unsloth/Qwen3.5-2B-GGUF:Q4_K_M` | 12 | `q8_0` | 14.0% (-1.8%) | 17.8% (-1.6%) | 27.8% (+0.4%) | 42.4% | 91.8% | 59.4% | 1.2% | 8.2% | 252.15s | 1.98 | +19.5% | +33.5% |
+| `unsloth/Qwen3.5-2B-GGUF:Q4_K_M` | 16 | `q4_0` | 12.0% (-2.6%) | 15.6% (-3.2%) | 26.8% (-3.4%) | 34.2% | 86.8% | 59.6% | **1.0%** | 13.2% | **238.60s** | **2.10** | +18.3% | +23.9% |
+| `unsloth/Phi-4-mini-instruct-GGUF:Q4_K_M` | 12 | `q4_0` | 6.8% (-1.8%) | 9.2% (-2.2%) | 16.2% (-0.4%) | 49.4% | 96.8% | 61.0% | 1.4% | 3.2% | 415.75s | 1.20 | +41.9% | +50.9% |
 
-| Model | Batch | Cache | Exact | Accept | Top-Level | Action | Must-Match | FP | Missing | Elapsed | Speed vs v2 | Speed vs v1 |
-|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `unsloth/Qwen3.5-2B-GGUF:Q4_K_M` | 12 | `q4_0` | 14.4% | **18.0%** | 27.2% | 32.6% | 56.4% | 1.4% | 14.4% | 240.08s | **+22.0%** | **+33.9%** |
-| `unsloth/Qwen3.5-2B-GGUF:Q4_K_M` | 12 | `q8_0` | 14.0% | 17.8% | **27.8%** | **42.4%** | 59.4% | 1.2% | **8.2%** | 252.15s | +19.5% | +33.5% |
-| `unsloth/Qwen3.5-2B-GGUF:Q4_K_M` | 16 | `q4_0` | 12.0% | 15.6% | 26.8% | 34.2% | **59.6%** | **1.0%** | 13.2% | **238.60s** | +18.3% | +23.9% |
-| `unsloth/Qwen3.5-4B-GGUF:Q4_K_M` | 12 | `q4_0` | *pending* | *pending* | *pending* | *pending* | *pending* | *pending* | *pending* | *running* | — | — |
-| `unsloth/Phi-4-mini-instruct-GGUF:Q4_K_M` | 12 | `q4_0` | *pending* | *pending* | *pending* | *pending* | *pending* | *pending* | *pending* | *pending* | — | — |
-| `ibm-granite/granite-4.2-3b-GGUF:Q4_K_M` | 12 | `q4_0` | *pending* | *pending* | *pending* | *pending* | *pending* | *pending* | *pending* | *pending* | — | — |
+**Total pure processing time:** `3,382.48s` (`56.37 min`, v1) → `2,963.28s` (`49.39 min`, v2) → **`1,915.10s` (`31.92 min`, v3 — +35.4% vs v2, +43.4% vs v1)**.
 
-### Early Takeaways (v3 — 2B only)
-1. **Consistent big speedup:** removing `reason` shaved **`18.3%–22.0%`** off v2 (**`23.9%–33.9%`** off v1), completing all 500 items in **`~4.0 min`** on `2B`.
-2. **Much lower `Missing`:** dropped **`6.8–12.0 pts`** vs. v2 (down to **`8.2%`** on `q8_0`).
-3. **`b12` + `q4_0` remains the best 2B config:** highest Accept (`18.0%`) in `240.1s` (within `1.5s` of `b16` and `12s` faster than `q8_0`).
+### Key Takeaways (v3)
+1. **Huge speed win across all models:** `Qwen3.5-4B` dropped from `703.4s` → **`418.0s` (`+40.6%` faster)** — equivalent to **~25–40s for a 30–50 item daily run**, well under the 60s target. `granite-4.2-3b` (`+44.5%`) and `Phi-4-mini` (`+41.9%`) saw similar cuts.
+2. **Perfect completeness on `Qwen3.5-4B`:** **`Missing = 0.0%`** and **`Regex valid = 100.0%`** (500 / 500 items classified with valid RE2).
+3. **Interesting accuracy signal to test in v5:** removing `reason` dipped `Qwen3.5-4B` from `79.4%` → **`75.0%` Accept** (`-4.4%`) and `71.6%` → **`64.6%` Exact** (`-7.0%`). That makes the fresh v5 **`none` vs `before` vs `after`** A/B test (after strict `category` `enum` lands in v4) especially worthwhile.
+4. **`b12` + `q4_0` remains the best config** across Qwen runs. `Phi-4-mini` (`9.2%` Accept) and `granite-4.2-3b` (`23.0%` Accept) remain far behind `Qwen3.5-4B` (`75.0%`).
 
 ---
 

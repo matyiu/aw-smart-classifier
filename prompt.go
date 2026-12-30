@@ -69,36 +69,66 @@ func ProposalResponseSchema() json.RawMessage {
 }
 
 func ProposalResponseSchemaFor(explain string) json.RawMessage {
-	switch normalizeExplainMode(explain) {
+	return ProposalResponseSchemaForCategories(explain, nil)
+}
+
+func categoryEnumOptions(categories [][]string) ([]string, map[string][]string) {
+	seen := make(map[string]bool, len(categories))
+	options := make([]string, 0, len(categories)+1)
+	lookup := make(map[string][]string, len(categories))
+	for _, cat := range categories {
+		if len(cat) == 0 {
+			continue
+		}
+		label := strings.Join(cat, " > ")
+		key := strings.ToLower(label)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		options = append(options, label)
+		cp := make([]string, len(cat))
+		copy(cp, cat)
+		lookup[key] = cp
+	}
+	options = append(options, "NEW")
+	return options, lookup
+}
+
+func ProposalResponseSchemaForCategories(explain string, categories [][]string) json.RawMessage {
+	options, _ := categoryEnumOptions(categories)
+	enumJSON, _ := json.Marshal(options)
+	exp := normalizeExplainMode(explain)
+
+	var req []string
+	var props string
+	switch exp {
 	case "before":
-		return json.RawMessage(`{
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["proposals"],
-  "properties": {
-    "proposals": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["key", "reason", "action", "category", "issue"],
-        "properties": {
-          "key": { "type": "string" },
+		req = []string{"key", "reason", "action", "category", "new_category", "issue"}
+		props = fmt.Sprintf(`"key": { "type": "string" },
           "reason": { "type": "string" },
           "action": { "type": "string", "enum": ["assign", "new_category", "reclassify", "keep"] },
-          "category": { "type": "array", "items": { "type": "string" } },
-          "issue": { "type": "string", "enum": ["", "false_positive", "false_negative"] }
-        }
-      }
-    }
-  }
-}`)
+          "category": { "type": "string", "enum": %s },
+          "new_category": { "type": "string" },
+          "issue": { "type": "string", "enum": ["", "false_positive", "false_negative"] }`, enumJSON)
 	case "after":
-		out := make(json.RawMessage, len(proposalSchema))
-		copy(out, proposalSchema)
-		return out
+		req = []string{"key", "action", "category", "new_category", "reason", "issue"}
+		props = fmt.Sprintf(`"key": { "type": "string" },
+          "action": { "type": "string", "enum": ["assign", "new_category", "reclassify", "keep"] },
+          "category": { "type": "string", "enum": %s },
+          "new_category": { "type": "string" },
+          "reason": { "type": "string" },
+          "issue": { "type": "string", "enum": ["", "false_positive", "false_negative"] }`, enumJSON)
 	default:
-		return json.RawMessage(`{
+		req = []string{"key", "action", "category", "new_category", "issue"}
+		props = fmt.Sprintf(`"key": { "type": "string" },
+          "action": { "type": "string", "enum": ["assign", "new_category", "reclassify", "keep"] },
+          "category": { "type": "string", "enum": %s },
+          "new_category": { "type": "string" },
+          "issue": { "type": "string", "enum": ["", "false_positive", "false_negative"] }`, enumJSON)
+	}
+	reqJSON, _ := json.Marshal(req)
+	return json.RawMessage(fmt.Sprintf(`{
   "type": "object",
   "additionalProperties": false,
   "required": ["proposals"],
@@ -108,18 +138,14 @@ func ProposalResponseSchemaFor(explain string) json.RawMessage {
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["key", "action", "category", "issue"],
+        "required": %s,
         "properties": {
-          "key": { "type": "string" },
-          "action": { "type": "string", "enum": ["assign", "new_category", "reclassify", "keep"] },
-          "category": { "type": "array", "items": { "type": "string" } },
-          "issue": { "type": "string", "enum": ["", "false_positive", "false_negative"] }
+          %s
         }
       }
     }
   }
-}`)
-	}
+}`, reqJSON, props))
 }
 
 func BuildPrompts(mode string, categories [][]string, batch []ItemSummary) (systemPrompt, userPrompt string) {
@@ -134,8 +160,9 @@ func BuildPrompts(mode string, categories [][]string, batch []ItemSummary) (syst
 	var sys strings.Builder
 	sys.WriteString("Classify ActivityWatch items into categories using strict JSON.\n")
 	sys.WriteString("Rules:\n")
-	sys.WriteString("- Copy each item's exact key verbatim.\n")
-	sys.WriteString("- Do not invent unnecessary new categories; prefer the best matching existing category.\n")
+	sys.WriteString("- Return exactly one proposal for every item, copying its exact key verbatim.\n")
+	sys.WriteString("- Choose category strictly from the provided enum (or \"NEW\" only when no existing category fits).\n")
+	sys.WriteString("- Set new_category to \"\" unless category=\"NEW\" (then use concise \"Parent > Child\").\n")
 	sys.WriteString("- Regex rules are generated deterministically by the host, so only return the classification.\n")
 
 	if mode == "full" {
@@ -156,8 +183,55 @@ func BuildPrompts(mode string, categories [][]string, batch []ItemSummary) (syst
 	return sys.String(), userPrompt
 }
 
+type wireProposal struct {
+	Key         string `json:"key"`
+	Action      string `json:"action"`
+	Category    string `json:"category"`
+	NewCategory string `json:"new_category"`
+	Reason      string `json:"reason,omitempty"`
+	Issue       string `json:"issue,omitempty"`
+}
+
 type proposalEnvelope struct {
-	Proposals []Proposal `json:"proposals"`
+	Proposals []wireProposal `json:"proposals"`
+}
+
+func splitCategoryPath(raw string) []string {
+	var parts []string
+	for _, seg := range strings.Split(raw, ">") {
+		t := strings.TrimSpace(seg)
+		if t != "" {
+			parts = append(parts, t)
+		}
+	}
+	return parts
+}
+
+func decodeProposals(raw string, categories [][]string) ([]Proposal, error) {
+	var env proposalEnvelope
+	if err := json.Unmarshal([]byte(stripLLMWrapper(raw)), &env); err != nil {
+		return nil, err
+	}
+	_, lookup := categoryEnumOptions(categories)
+	out := make([]Proposal, 0, len(env.Proposals))
+	for _, wp := range env.Proposals {
+		var cat []string
+		if strings.EqualFold(strings.TrimSpace(wp.Category), "NEW") {
+			cat = splitCategoryPath(wp.NewCategory)
+		} else if found, ok := lookup[strings.ToLower(strings.TrimSpace(wp.Category))]; ok {
+			cat = append([]string(nil), found...)
+		} else {
+			cat = splitCategoryPath(wp.Category)
+		}
+		out = append(out, Proposal{
+			Key:      wp.Key,
+			Action:   wp.Action,
+			Category: cat,
+			Reason:   wp.Reason,
+			Issue:    wp.Issue,
+		})
+	}
+	return out, nil
 }
 
 func stripLLMWrapper(raw string) string {
@@ -197,7 +271,7 @@ func RunBatches(ctx context.Context, eng Engine, mode string, categories [][]str
 		exp = normalizeExplainMode(explain[0])
 	}
 
-	schema := ProposalResponseSchemaFor(exp)
+	schema := ProposalResponseSchemaForCategories(exp, categories)
 	var all []Proposal
 	batches := 0
 	totalBatches := (len(items) + batchSize - 1) / batchSize
@@ -210,7 +284,7 @@ func RunBatches(ctx context.Context, eng Engine, mode string, categories [][]str
 		}
 		batches++
 
-		props, used, err := runBatchWithSplit(ctx, eng, mode, categories, items[i:end], schema)
+		props, used, err := runBatchWithSplit(ctx, eng, mode, categories, items[i:end], schema, true)
 		if err != nil {
 			return all, batches, fmt.Errorf("batch %d: %w", batches, err)
 		}
@@ -227,29 +301,51 @@ func RunBatches(ctx context.Context, eng Engine, mode string, categories [][]str
 	return all, batches, nil
 }
 
-func runBatchWithSplit(ctx context.Context, eng Engine, mode string, categories [][]string, batch []ItemSummary, schema json.RawMessage) ([]Proposal, int, error) {
+func findMissingItems(batch []ItemSummary, props []Proposal) []ItemSummary {
+	seen := make(map[string]bool, len(props))
+	for _, p := range props {
+		seen[strings.ToLower(strings.TrimSpace(p.Key))] = true
+	}
+	var missing []ItemSummary
+	for _, it := range batch {
+		if !seen[strings.ToLower(strings.TrimSpace(it.Key))] {
+			missing = append(missing, it)
+		}
+	}
+	return missing
+}
+
+func runBatchWithSplit(ctx context.Context, eng Engine, mode string, categories [][]string, batch []ItemSummary, schema json.RawMessage, retryMissing bool) ([]Proposal, int, error) {
 	sysPrompt, userPrompt := BuildPrompts(mode, categories, batch)
 	raw, err := eng.CompleteJSON(ctx, sysPrompt, userPrompt, schema)
 	if err != nil {
 		return nil, 1, err
 	}
 
-	var env proposalEnvelope
-	cleaned := stripLLMWrapper(raw)
-	if err := json.Unmarshal([]byte(cleaned), &env); err == nil {
-		attachDeterministicRegexes(env.Proposals, batch)
-		return env.Proposals, 1, nil
+	if props, err := decodeProposals(raw, categories); err == nil {
+		attachDeterministicRegexes(props, batch)
+		if retryMissing && len(batch) > 1 {
+			missing := findMissingItems(batch, props)
+			if len(missing) > 0 {
+				fmt.Fprintf(os.Stderr, "  [retry] %d/%d missing items, re-querying...\n", len(missing), len(batch))
+				extra, used, rerr := runBatchWithSplit(ctx, eng, mode, categories, missing, schema, false)
+				if rerr == nil {
+					return append(props, extra...), 1 + used, nil
+				}
+			}
+		}
+		return props, 1, nil
 	} else if len(batch) <= 1 {
 		return nil, 1, fmt.Errorf("decode JSON: %w", err)
 	}
 
 	mid := len(batch) / 2
 	fmt.Fprintf(os.Stderr, "  [retry] splitting truncated/invalid batch of %d -> %d + %d\n", len(batch), mid, len(batch)-mid)
-	left, lb, lerr := runBatchWithSplit(ctx, eng, mode, categories, batch[:mid], schema)
+	left, lb, lerr := runBatchWithSplit(ctx, eng, mode, categories, batch[:mid], schema, retryMissing)
 	if lerr != nil {
 		return nil, 1 + lb, lerr
 	}
-	right, rb, rerr := runBatchWithSplit(ctx, eng, mode, categories, batch[mid:], schema)
+	right, rb, rerr := runBatchWithSplit(ctx, eng, mode, categories, batch[mid:], schema, retryMissing)
 	if rerr != nil {
 		return nil, 1 + lb + rb, rerr
 	}

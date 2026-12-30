@@ -19,14 +19,19 @@ func (m *mockEvalEngine) Close() error                    { return nil }
 
 func (m *mockEvalEngine) CompleteJSON(ctx context.Context, systemPrompt, userPrompt string, schema json.RawMessage) (string, error) {
 	m.calls++
-	var batch []Proposal
+	var batch []wireProposal
 	for k, p := range m.proposals {
 		if strings.Contains(userPrompt, k) {
-			batch = append(batch, p)
+			batch = append(batch, wireProposal{
+				Key:      p.Key,
+				Action:   p.Action,
+				Category: strings.Join(p.Category, " > "),
+				Issue:    p.Issue,
+			})
 		}
 	}
 	resp := struct {
-		Proposals []Proposal `json:"proposals"`
+		Proposals []wireProposal `json:"proposals"`
 	}{Proposals: batch}
 	data, err := json.Marshal(resp)
 	return string(data), err
@@ -205,8 +210,8 @@ func TestRunEvalScoringAndDifficulty(t *testing.T) {
 	if len(report.Results) != 6 {
 		t.Fatalf("expected 6 results, got %d", len(report.Results))
 	}
-	if eng.calls != 2 {
-		t.Fatalf("expected 2 mode calls (uncategorized + full), got %d", eng.calls)
+	if eng.calls != 3 {
+		t.Fatalf("expected 3 calls (uncategorized + 1 missing retry + full), got %d", eng.calls)
 	}
 
 	byID := make(map[string]EvalResult, len(report.Results))
@@ -234,7 +239,7 @@ func TestRunEvalScoringAndDifficulty(t *testing.T) {
 	}
 
 	m := report.Metrics
-	if m.TotalItems != 6 || m.Batches != 2 {
+	if m.TotalItems != 6 || m.Batches != 3 {
 		t.Fatalf("unexpected totals: %+v", m)
 	}
 	if m.Model != "test-model" || m.Engine != "llama-server" || m.BatchSize != 10 {

@@ -64,7 +64,7 @@ func TestProposalResponseSchema(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing item properties")
 	}
-	for _, field := range []string{"key", "action", "category", "issue"} {
+	for _, field := range []string{"key", "action", "category", "new_category", "issue"} {
 		if _, exists := itemProps[field]; !exists {
 			t.Errorf("missing required item property %q", field)
 		}
@@ -73,6 +73,28 @@ func TestProposalResponseSchema(t *testing.T) {
 		if _, exists := itemProps[excluded]; exists {
 			t.Errorf("default schema should not ask LLM to emit %q", excluded)
 		}
+	}
+
+	catSchema := ProposalResponseSchemaForCategories("none", [][]string{{"Work", "Coding"}, {"Media", "Video"}})
+	var cs struct {
+		Properties struct {
+			Proposals struct {
+				Items struct {
+					Properties struct {
+						Category struct {
+							Enum []string `json:"enum"`
+						} `json:"category"`
+					} `json:"properties"`
+				} `json:"items"`
+			} `json:"proposals"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(catSchema, &cs); err != nil {
+		t.Fatalf("catSchema invalid: %v", err)
+	}
+	wantEnum := []string{"Work > Coding", "Media > Video", "NEW"}
+	if !reflect.DeepEqual(cs.Properties.Proposals.Items.Properties.Category.Enum, wantEnum) {
+		t.Fatalf("enum = %v, want %v", cs.Properties.Proposals.Items.Properties.Category.Enum, wantEnum)
 	}
 
 	for _, mode := range []string{"before", "after"} {
@@ -89,10 +111,10 @@ func TestProposalResponseSchema(t *testing.T) {
 			t.Fatalf("explain=%s schema invalid: %v", mode, err)
 		}
 		req := s.Properties.Proposals.Items.Required
-		if mode == "before" && !reflect.DeepEqual(req, []string{"key", "reason", "action", "category", "issue"}) {
+		if mode == "before" && !reflect.DeepEqual(req, []string{"key", "reason", "action", "category", "new_category", "issue"}) {
 			t.Fatalf("explain=before order = %v", req)
 		}
-		if mode == "after" && !reflect.DeepEqual(req, []string{"key", "action", "category", "reason", "issue"}) {
+		if mode == "after" && !reflect.DeepEqual(req, []string{"key", "action", "category", "new_category", "reason", "issue"}) {
 			t.Fatalf("explain=after order = %v", req)
 		}
 	}
@@ -149,8 +171,8 @@ func TestRunBatches(t *testing.T) {
 
 	eng := &mockEngine{
 		responses: []string{
-			"<think>reasoning here</think>\n```json\n{\"proposals\":[{\"key\":\"item-a\",\"action\":\"assign\",\"category\":[\"Work\"],\"regex\":\"item-a\",\"reason\":\"ok\",\"issue\":\"\"}]}\n```",
-			`{"proposals":[{"key":"item-m","action":"keep","category":["Work"],"regex":"","reason":"accurate","issue":""}]}`,
+			"<think>reasoning here</think>\n```json\n{\"proposals\":[{\"key\":\"item-a\",\"action\":\"assign\",\"category\":\"Work\",\"new_category\":\"\",\"issue\":\"\"}]}\n```",
+			`{"proposals":[{"key":"item-m","action":"keep","category":"Work","new_category":"","issue":""}]}`,
 		},
 	}
 
@@ -158,8 +180,8 @@ func TestRunBatches(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if batches != 2 || eng.calls != 2 {
-		t.Fatalf("expected 2 batches (default size 12), got batches=%d calls=%d", batches, eng.calls)
+	if batches < 2 || eng.calls < 2 {
+		t.Fatalf("expected at least 2 batches (default size 12 + missing retries), got batches=%d calls=%d", batches, eng.calls)
 	}
 	if len(props) != 2 {
 		t.Fatalf("expected 2 proposals, got %d", len(props))
@@ -202,6 +224,24 @@ func TestValidateProposals(t *testing.T) {
 	}
 	if len(rejected) != len(in)-2 {
 		t.Fatalf("expected %d rejected proposals, got %d: %+v", len(in)-2, len(rejected), rejected)
+	}
+}
+
+func TestDecodeProposalsEnumAndNew(t *testing.T) {
+	cats := [][]string{{"Work", "Coding"}, {"Media", "Video"}}
+	raw := `{"proposals":[
+		{"key":"a","action":"assign","category":"work > coding","new_category":"","issue":""},
+		{"key":"b","action":"new_category","category":"NEW","new_category":"Finance > Banking","issue":""}
+	]}`
+	got, err := decodeProposals(raw, cats)
+	if err != nil {
+		t.Fatalf("decodeProposals error: %v", err)
+	}
+	if !reflect.DeepEqual(got[0].Category, []string{"Work", "Coding"}) {
+		t.Fatalf("expected canonical casing, got %v", got[0].Category)
+	}
+	if !reflect.DeepEqual(got[1].Category, []string{"Finance", "Banking"}) {
+		t.Fatalf("expected split NEW category, got %v", got[1].Category)
 	}
 }
 

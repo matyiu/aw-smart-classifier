@@ -3,3 +3,6 @@ aw-smart-classifier
 *.json
 !testdata/*.json
 .cache/
+.env
+*.env
+!.env.example

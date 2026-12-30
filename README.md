@@ -2,7 +2,7 @@
 
 Fast, standalone **Go CLI** (standard library only, zero external dependencies) that scans your ActivityWatch history concurrently with RE2 regexes and uses a self-managed local LLM (`llama-server` / `llama.cpp`, with optional Ollama fallback) to classify uncategorized apps/domains and audit existing rules for false positives and false negatives.
 
-> **Status:** Implementation & 500-item ground-truth benchmark complete — ready for live RTX 3050 (4 GB VRAM) model & flag benchmarking.
+> **Status:** Working CLI with 500-item benchmark & recorded results for `v1–v4` (see [BENCHMARKS.md](./BENCHMARKS.md)).
 
 ## Features
 - **Fast concurrent scanning:** Fetches ActivityWatch window & web buckets concurrently and evaluates all events with Go's RE2 `regexp` engine (zero catastrophic backtracking).
@@ -52,6 +52,7 @@ go build -o aw-smart-classifier .
 | `--ngl` | `99` | GPU layers to offload |
 | `--flash-attn` | `on` | Flash attention (`on`/`off`/`auto`) |
 | `--cache-type` | `q4_0` | KV cache quantization (`q4_0`, `q8_0`, `f16`) |
+| `--explain` | `none` | Include `reason` field in LLM output (`none`, `before`, `after`) |
 | `--hf-token` | `$HF_TOKEN` | Hugging Face token for gated repos |
 | `--no-auto-install` | `false` | Disable automatic `llama-server` binary install |
 | `--apply` | `false` | Write backup & POST updated classes to AW |
@@ -60,6 +61,11 @@ go build -o aw-smart-classifier .
 | `--eval-out` | `""` | Save benchmark JSON report |
 | `--compare` | `""` | Comma-separated eval JSON reports to compare |
 | `--json` | `false` | Machine-readable JSON output |
+
+## Colab Benchmarks (5× Replicates, Low CU)
+Run all versions (`v1–v4` + optional `v5`) × all 4 models × 5 replicates on Google Colab T4 with automatic Drive saving, median ± IQR output, and auto-shutdown:
+- **Open notebook:** [Open in Colab](https://colab.research.google.com/github/matyiu/aw-smart-classifier/blob/main/notebooks/colab_benchmark.ipynb)
+- **Step-by-step instructions:** go to [scripts/benchmarks/colab/README.md](./scripts/benchmarks/colab/README.md) and follow the 5 numbered steps. *(Use Colab Secrets — never put `.env` files on Google Drive.)*
 
 ## Project Layout
 ```text
@@ -71,7 +77,10 @@ aw-smart-classifier/
 ├── engine.go / engine_test.go       # llama-server auto-install/HF pull/lifecycle & Ollama fallback
 ├── prompt.go / prompt_test.go       # JSON schema prompts, batching, regex validation & merge
 ├── eval.go / eval_test.go           # Ground-truth scorer, Markdown & comparison tables
-└── testdata/benchmark_dataset.json  # 500-item gold dataset (common / niche / tricky)
+├── testdata/benchmark_dataset.json  # 500-item gold dataset (common / niche / tricky)
+├── BENCHMARKS.md                    # Recorded benchmark sweeps & takeaways
+├── notebooks/colab_benchmark.ipynb  # 4-cell Colab runner (Colab Secrets + auto-disconnect)
+└── scripts/benchmarks/colab/        # Version builder, resumable GPU runner, median summary & guide
 ```
 
 ## Roadmap / TODO

@@ -663,7 +663,7 @@ func (e *LlamaServerEngine) Start(ctx context.Context) error {
 	cmd.Env = env
 
 	e.stderr = &tailBuffer{max: maxStderrTail}
-	cmd.Stderr = e.stderr
+	cmd.Stderr = io.MultiWriter(os.Stderr, e.stderr)
 	cmd.Stdout = io.Discard
 
 	if err := cmd.Start(); err != nil {
@@ -677,23 +677,20 @@ func (e *LlamaServerEngine) Start(ctx context.Context) error {
 		e.done <- cmd.Wait()
 	}()
 
-	waitCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-
-	ticker := time.NewTicker(250 * time.Millisecond)
+	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 
 	for {
-		if err := e.healthCheck(waitCtx); err == nil {
+		if err := e.healthCheck(ctx); err == nil {
 			return nil
 		}
 		select {
 		case exitErr := <-e.done:
 			e.cmd = nil
 			return fmt.Errorf("llama-server exited early (%v): %s", exitErr, strings.TrimSpace(e.stderr.String()))
-		case <-waitCtx.Done():
+		case <-ctx.Done():
 			_ = e.Close()
-			return fmt.Errorf("timed out waiting for llama-server /health (%w): %s", waitCtx.Err(), strings.TrimSpace(e.stderr.String()))
+			return fmt.Errorf("canceled waiting for llama-server /health (%w): %s", ctx.Err(), strings.TrimSpace(e.stderr.String()))
 		case <-ticker.C:
 		}
 	}

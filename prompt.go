@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const defaultBatchSize = 12
@@ -133,6 +135,8 @@ func RunBatches(ctx context.Context, eng Engine, mode string, categories [][]str
 	schema := ProposalResponseSchema()
 	var all []Proposal
 	batches := 0
+	totalBatches := (len(items) + batchSize - 1) / batchSize
+	start := time.Now()
 
 	for i := 0; i < len(items); i += batchSize {
 		end := i + batchSize
@@ -153,6 +157,9 @@ func RunBatches(ctx context.Context, eng Engine, mode string, categories [][]str
 			return all, batches, fmt.Errorf("batch %d decode JSON: %w", batches, err)
 		}
 		all = append(all, env.Proposals...)
+		elapsed := time.Since(start).Seconds()
+		eta := (elapsed / float64(batches)) * float64(totalBatches-batches)
+		fmt.Fprintf(os.Stderr, "[%s] batch %d/%d (%d/%d items) | el %.1fs | eta %.1fs\n", mode, batches, totalBatches, end, len(items), elapsed, eta)
 	}
 
 	return all, batches, nil

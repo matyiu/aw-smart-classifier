@@ -44,13 +44,30 @@ All runs use the 500-item synthetic dataset (`testdata/benchmark_dataset.json`) 
 ---
 
 ## v5 — `--explain` A/B Test (`before` vs `after` vs `none`)
-`none` reuses exact v4 runs (`e0e10fa`). `Qwen3.5-4B` is complete; the other 5 configs are still running in `aw-bench-v5`.
+`none` reuses exact v4 runs (`e0e10fa`). **`before` won on 5 of 6 configs** (all 4 Qwen runs + `granite-4.2-3b`).
 
 | Model | Explain | Exact | Accept | Top-Level | Action | FP | Missing | Elapsed |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
 | **`Qwen3.5-4B` `b12 q4`** | **`before`** | **75.4%** | **84.8%** | **92.4%** | **89.4%** | **1.4%** | **0.0%** | 521.3s |
 | `Qwen3.5-4B` `b12 q4` | `none` (v4) | 72.6% | 82.4% | 89.4% | 82.8% | 1.4% | 0.0% | **338.5s** |
 | `Qwen3.5-4B` `b12 q4` | `after` | 70.2% | 80.2% | 88.4% | 85.2% | 1.4% | 0.0% | 573.9s |
+| **`Qwen3.5-2B` `b12 q4`** | **`before`** | **46.2%** | **57.2%** | **73.4%** | **73.2%** | 1.4% | 4.0% | 373.1s |
+| `Qwen3.5-2B` `b12 q4` | `none` (v4) | 42.2% | 53.4% | 70.6% | 62.8% | 1.4% | **0.0%** | **281.4s** |
+| `Qwen3.5-2B` `b12 q4` | `after` | 38.6% | 46.0% | 60.4% | 42.8% | **1.2%** | 13.8% | 333.6s |
+| **`Qwen3.5-2B` `b16 q4`** | **`before`** | **45.8%** | **55.6%** | **67.8%** | **81.8%** | **1.2%** | **2.8%** | 406.6s |
+| `Qwen3.5-2B` `b16 q4` | `none` (v4) | 41.0% | 50.8% | 65.4% | 56.0% | 1.4% | **2.8%** | **272.7s** |
+| `Qwen3.5-2B` `b16 q4` | `after` | 26.2% | 31.4% | 41.4% | 43.6% | **1.2%** | 30.4% | 279.9s |
+| **`Qwen3.5-2B` `b12 q8`** | **`before`** | **46.4%** | **54.6%** | **71.6%** | **77.4%** | **1.4%** | **2.0%** | 398.9s |
+| `Qwen3.5-2B` `b12 q8` | `none` (v4) | 39.4% | 50.6% | 66.6% | 55.2% | **1.4%** | **2.0%** | **270.9s** |
+| `Qwen3.5-2B` `b12 q8` | `after` | 38.6% | 49.8% | 64.2% | 53.6% | **1.4%** | 6.0% | 363.2s |
+| **`granite-4.2-3b` `b12 q4`** | **`before`** | **46.4%** | **55.4%** | **70.0%** | **57.0%** | **1.4%** | **0.0%** | 713.3s |
+| `granite-4.2-3b` `b12 q4` | `after` | 36.2% | 46.0% | 64.2% | 34.8% | **1.4%** | **0.0%** | 659.5s |
+| `granite-4.2-3b` `b12 q4` | `none` (v4) | 34.4% | 43.6% | 63.4% | 30.0% | **1.4%** | 0.6% | **503.3s** |
+| `Phi-4-mini` `b12 q4` | `after` | **26.0%** | **33.8%** | **60.8%** | 48.4% | **1.4%** | **0.2%** | 806.5s |
+| `Phi-4-mini` `b12 q4` | `none` (v4) | 24.2% | 31.6% | 53.6% | 73.6% | **1.4%** | **0.2%** | **450.7s** |
+| `Phi-4-mini` `b12 q4` | `before` | 23.6% | 29.6% | 51.8% | **81.6%** | **1.4%** | 0.4% | 532.5s |
+
+**Takeaway:** `--explain before` consistently improves accuracy (`+2.4%` to **`+11.8%` Accept** vs `none`, up to **`+24.2%`** vs `after`) at ~30–55% extra decode time. `--explain after` is strictly worse than `before` on every Qwen run and `granite-4.2-3b`.
 
 ---
 

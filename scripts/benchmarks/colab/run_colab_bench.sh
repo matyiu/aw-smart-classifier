@@ -139,9 +139,15 @@ done
 
 ensure_llama_server() {
   local local_llama_dir="/content/aw-llama-bin"
+  local host_cuda=""
+  host_cuda="$(nvidia-smi 2>/dev/null | sed -n 's/.*CUDA Version: \([0-9]*\)\..*/\1/p' | head -n 1 || true)"
   if [[ -x "${local_llama_dir}/llama-server" ]]; then
-    echo "${local_llama_dir}/llama-server"
-    return 0
+    if [[ -z "$host_cuda" ]] || { [[ -f "${local_llama_dir}/.cuda-major" ]] && [[ "$(cat "${local_llama_dir}/.cuda-major")" == "$host_cuda" ]]; }; then
+      echo "${local_llama_dir}/llama-server"
+      return 0
+    fi
+    echo "[cuda] Replacing cached llama-server in ${local_llama_dir} to match CUDA ${host_cuda}.x..." >&2
+    rm -rf "$local_llama_dir"
   fi
   if command -v llama-server >/dev/null 2>&1; then
     command -v llama-server
@@ -159,8 +165,10 @@ ensure_llama_server() {
   if ! bin_path="$(python3 - "$BIN_DIR" "$local_llama_dir" <<'PY'
 import json
 import os
+import re
 import shutil
 import stat
+import subprocess
 import sys
 import tarfile
 import urllib.error
@@ -172,6 +180,17 @@ cache_dir = Path(sys.argv[1])
 extract_dir = Path(sys.argv[2])
 cache_dir.mkdir(parents=True, exist_ok=True)
 extract_dir.mkdir(parents=True, exist_ok=True)
+
+# Detect host CUDA major version from nvidia-smi (e.g. "13" for CUDA 13.0).
+wanted_cuda = ""
+try:
+    smi = subprocess.check_output(["nvidia-smi"], text=True, stderr=subprocess.DEVNULL)
+    m = re.search(r"CUDA Version:\s*(\d+)\.", smi)
+    if m:
+        wanted_cuda = m.group(1)
+        sys.stderr.write(f"[cuda] detected host CUDA {wanted_cuda}.x\n")
+except Exception:
+    pass
 
 def pick_asset(assets):
     best_score = -1
@@ -191,9 +210,11 @@ def pick_asset(assets):
         is_cuda = "cuda" in name
         if not is_cuda:
             continue
-        if "12" in name:
-            score = 100
+        if wanted_cuda and wanted_cuda in name:
+            score = 120
         elif "13" in name:
+            score = 100
+        elif "12" in name:
             score = 90
         else:
             score = 80
@@ -244,16 +265,18 @@ gh_token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
 if gh_token:
     headers["Authorization"] = f"Bearer {gh_token}"
 
-# Prefer already-cached archives on Drive to avoid hitting GitHub API rate limits.
+# Prefer already-cached archives on Drive matching the host CUDA major version.
 cached_main = sorted(
     p for p in cache_dir.iterdir()
     if p.is_file() and "llama-" in p.name.lower() and "cuda" in p.name.lower()
+    and (not wanted_cuda or f"cuda-{wanted_cuda}" in p.name.lower())
     and not p.name.lower().startswith("cudart-")
     and p.name.lower().endswith((".tar.gz", ".tgz", ".zip"))
 )
 cached_cudart = sorted(
     p for p in cache_dir.iterdir()
     if p.is_file() and p.name.lower().startswith("cudart-")
+    and (not wanted_cuda or f"cuda-{wanted_cuda}" in p.name.lower())
     and p.name.lower().endswith((".tar.gz", ".tgz", ".zip"))
 )
 
@@ -304,6 +327,8 @@ if not llama_bin.exists():
     sys.exit(1)
 
 llama_bin.chmod(llama_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+if wanted_cuda:
+    (extract_dir / ".cuda-major").write_text(wanted_cuda + "\n", encoding="utf-8")
 print(llama_bin)
 PY
   )"; then
@@ -439,6 +464,21 @@ for entry in "${MODELS[@]}"; do
     SERVER_PID=$!
 
     wait_for_health "$BASE_URL" "$SERVER_PID" "$server_log"
+
+    # Fail fast if llama-server silently fell back to CPU instead of using the GPU.
+    gpu_mem_mib="$(nvidia-smi --query-compute-apps=used_memory --format=csv,noheader,nounits 2>/dev/null | awk '{s+=$1} END {print s+0}')"
+    if [[ "${gpu_mem_mib:-0}" -lt 100 ]]; then
+      echo "error: llama-server is using only ${gpu_mem_mib:-0} MiB VRAM (likely CPU fallback!). Aborting." >&2
+      echo "  llama-server --list-devices:" >&2
+      LD_LIBRARY_PATH="${LLAMA_LIB_DIR}:${LD_LIBRARY_PATH:-}" "$LLAMA_BIN" --list-devices 2>&1 | sed 's/^/    | /' >&2 || true
+      if [[ -f "${LLAMA_LIB_DIR}/libggml-cuda.so" ]]; then
+        echo "  missing libs for libggml-cuda.so:" >&2
+        LD_LIBRARY_PATH="${LLAMA_LIB_DIR}:${LD_LIBRARY_PATH:-}" ldd "${LLAMA_LIB_DIR}/libggml-cuda.so" 2>&1 | grep "not found" | sed 's/^/    | /' >&2 || true
+      fi
+      tail -n 30 "$server_log" | sed 's/^/    | /' >&2 || true
+      exit 1
+    fi
+    echo "[gpu ok] llama-server using ${gpu_mem_mib} MiB VRAM on GPU"
 
     echo "[sweep] Running ${#pending_cmds[@]} pending jobs (max ${BENCH_SLOTS} parallel)..."
     active=0

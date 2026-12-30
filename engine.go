@@ -682,20 +682,153 @@ func (e *LlamaServerEngine) Start(ctx context.Context) error {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 
+	hubDir := hfHubCacheDir()
+	hfRepo := activeHFRepo(e.cfg)
+	startTime := time.Now()
+	var lastDLPrint time.Time
+	var lastDLBytes int64
+	var lastDLPath string
+	var dlStart time.Time
+	var dlStartBytes int64
+	var dlMinRate float64
+	printedDL := false
+
 	for {
 		if err := e.healthCheck(ctx); err == nil {
+			if printedDL {
+				fmt.Fprintln(os.Stderr)
+			}
 			return nil
 		}
 		select {
 		case exitErr := <-e.done:
+			if printedDL {
+				fmt.Fprintln(os.Stderr)
+			}
 			e.cmd = nil
 			return fmt.Errorf("llama-server exited early (%v): %s", exitErr, strings.TrimSpace(e.stderr.String()))
 		case <-ctx.Done():
+			if printedDL {
+				fmt.Fprintln(os.Stderr)
+			}
 			_ = e.Close()
 			return fmt.Errorf("canceled waiting for llama-server /health (%w): %s", ctx.Err(), strings.TrimSpace(e.stderr.String()))
 		case <-ticker.C:
+			path, size, ok := FindActiveHFDownload(hubDir, hfRepo, startTime)
+			if !ok {
+				continue
+			}
+			now := time.Now()
+			if path != lastDLPath {
+				lastDLPath = path
+				dlStart = now
+				dlStartBytes = size
+				lastDLBytes = size
+				lastDLPrint = now
+				dlMinRate = 0
+				continue
+			}
+			if now.Sub(lastDLPrint) < time.Second {
+				continue
+			}
+			dt := now.Sub(lastDLPrint).Seconds()
+			cur := float64(size-lastDLBytes) / dt
+			if cur < 0 {
+				cur = 0
+			}
+			elapsed := now.Sub(dlStart).Seconds()
+			if elapsed <= 0 {
+				elapsed = 0.001
+			}
+			avg := float64(size-dlStartBytes) / elapsed
+			if cur > 0 && (dlMinRate == 0 || cur < dlMinRate) && elapsed >= 2.0 {
+				dlMinRate = cur
+			}
+			label := filepath.Base(path)
+			if len(label) > 20 {
+				label = label[:12] + "..."
+			}
+			fmt.Fprintf(os.Stderr, "\r%s", formatProgressLine(label, size, 0, elapsed, avg, cur, dlMinRate))
+			printedDL = true
+			lastDLPrint = now
+			lastDLBytes = size
 		}
 	}
+}
+
+func hfHubCacheDir() string {
+	if v := os.Getenv("HF_HUB_CACHE"); v != "" {
+		return v
+	}
+	if v := os.Getenv("HF_HOME"); v != "" {
+		return filepath.Join(v, "hub")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".cache", "huggingface", "hub")
+	}
+	return ""
+}
+
+func activeHFRepo(cfg EngineConfig) string {
+	if cfg.ModelPath != "" {
+		return ""
+	}
+	if cfg.HFRepo != "" {
+		return cfg.HFRepo
+	}
+	repo := cfg.Model
+	if idx := strings.IndexByte(repo, ':'); idx != -1 {
+		repo = repo[:idx]
+	}
+	return repo
+}
+
+func FindActiveHFDownload(hubDir, repo string, since time.Time) (string, int64, bool) {
+	if hubDir == "" {
+		return "", 0, false
+	}
+	var dirs []string
+	if repo != "" {
+		slug := "models--" + strings.ReplaceAll(repo, "/", "--")
+		dirs = []string{filepath.Join(hubDir, slug, "blobs")}
+	} else {
+		matches, _ := filepath.Glob(filepath.Join(hubDir, "models--*", "blobs"))
+		dirs = matches
+	}
+
+	var bestPath string
+	var bestSize int64
+	var bestMod time.Time
+	cutoff := since.Add(-2 * time.Second)
+
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			name := e.Name()
+			if !strings.HasSuffix(name, ".downloadInProgress") && !strings.HasSuffix(name, ".incomplete") {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil || info.ModTime().Before(cutoff) {
+				continue
+			}
+			if bestPath == "" || info.ModTime().After(bestMod) {
+				bestPath = filepath.Join(dir, name)
+				bestSize = info.Size()
+				bestMod = info.ModTime()
+			}
+		}
+	}
+	if bestPath == "" {
+		return "", 0, false
+	}
+	return bestPath, bestSize, true
 }
 
 func setEnv(env []string, key, val string) []string {

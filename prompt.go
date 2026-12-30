@@ -22,12 +22,11 @@ var proposalSchema = json.RawMessage(`{
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["key", "action", "category", "regex", "reason", "issue"],
+        "required": ["key", "action", "category", "reason", "issue"],
         "properties": {
           "key": { "type": "string" },
           "action": { "type": "string", "enum": ["assign", "new_category", "reclassify", "keep"] },
           "category": { "type": "array", "items": { "type": "string" } },
-          "regex": { "type": "string" },
           "reason": { "type": "string" },
           "issue": { "type": "string", "enum": ["", "false_positive", "false_negative"] }
         }
@@ -72,10 +71,9 @@ func BuildPrompts(mode string, categories [][]string, batch []ItemSummary) (syst
 	var sys strings.Builder
 	sys.WriteString("Classify ActivityWatch items into categories using strict JSON.\n")
 	sys.WriteString("Rules:\n")
-	sys.WriteString("- Return valid RE2 regexes.\n")
-	sys.WriteString("- Escape dots in domains (e.g. github\\.com).\n")
-	sys.WriteString("- Prefer tight, non-greedy patterns.\n")
-	sys.WriteString("- Never emit .*, .+, bare TLDs, or generic single words like mail or code that cause false positives.\n")
+	sys.WriteString("- Copy each item's exact key verbatim.\n")
+	sys.WriteString("- Do not invent unnecessary new categories; prefer the best matching existing category.\n")
+	sys.WriteString("- Regex rules are generated deterministically by the host, so only return the classification.\n")
 
 	if mode == "full" {
 		sys.WriteString("Mode: full audit. Review each item's current category and matched_regex. ")
@@ -172,6 +170,7 @@ func runBatchWithSplit(ctx context.Context, eng Engine, mode string, categories 
 	var env proposalEnvelope
 	cleaned := stripLLMWrapper(raw)
 	if err := json.Unmarshal([]byte(cleaned), &env); err == nil {
+		attachDeterministicRegexes(env.Proposals, batch)
 		return env.Proposals, 1, nil
 	} else if len(batch) <= 1 {
 		return nil, 1, fmt.Errorf("decode JSON: %w", err)
@@ -188,6 +187,64 @@ func runBatchWithSplit(ctx context.Context, eng Engine, mode string, categories 
 		return nil, 1 + lb + rb, rerr
 	}
 	return append(left, right...), lb + rb, nil
+}
+
+func isASCIIWord(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+func BuildDeterministicRegex(key, source string) string {
+	s := strings.TrimSpace(key)
+	lower := strings.ToLower(s)
+	if strings.HasPrefix(lower, "https://") {
+		s = s[len("https://"):]
+	} else if strings.HasPrefix(lower, "http://") {
+		s = s[len("http://"):]
+	}
+	if s == "" {
+		return ""
+	}
+
+	var pattern string
+	if strings.EqualFold(source, "web") || strings.ContainsAny(s, "./") {
+		pattern = regexp.QuoteMeta(s)
+	} else {
+		tokens := strings.FieldsFunc(s, func(r rune) bool {
+			return r == ' ' || r == '\t' || r == '-' || r == '_'
+		})
+		if len(tokens) == 0 {
+			pattern = regexp.QuoteMeta(s)
+		} else {
+			escaped := make([]string, len(tokens))
+			for i, tok := range tokens {
+				escaped[i] = regexp.QuoteMeta(tok)
+			}
+			pattern = strings.Join(escaped, `[\s_-]+`)
+		}
+	}
+
+	if isASCIIWord(s[0]) {
+		pattern = `\b` + pattern
+	}
+	if isASCIIWord(s[len(s)-1]) {
+		pattern += `\b`
+	}
+	return pattern
+}
+
+func attachDeterministicRegexes(proposals []Proposal, batch []ItemSummary) {
+	sourceByKey := make(map[string]string, len(batch))
+	for _, it := range batch {
+		sourceByKey[strings.ToLower(strings.TrimSpace(it.Key))] = it.Source
+	}
+	for i := range proposals {
+		if strings.EqualFold(strings.TrimSpace(proposals[i].Action), "keep") {
+			proposals[i].Regex = ""
+			continue
+		}
+		src := sourceByKey[strings.ToLower(strings.TrimSpace(proposals[i].Key))]
+		proposals[i].Regex = BuildDeterministicRegex(proposals[i].Key, src)
+	}
 }
 
 func normalizePatternForCheck(pattern string) string {

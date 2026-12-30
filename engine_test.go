@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestBuildLlamaArgs(t *testing.T) {
@@ -252,5 +255,33 @@ func TestNewEngineValidation(t *testing.T) {
 	}
 	if _, ok := eng.(*LlamaServerEngine); !ok {
 		t.Fatalf("default engine type = %T, want *LlamaServerEngine", eng)
+	}
+}
+
+func TestFindActiveHFDownload(t *testing.T) {
+	hubDir := t.TempDir()
+	blobs := filepath.Join(hubDir, "models--unsloth--Qwen3.5-2B-GGUF", "blobs")
+	if err := os.MkdirAll(blobs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	since := time.Now()
+	active := filepath.Join(blobs, "abc123.downloadInProgress")
+	if err := os.WriteFile(active, make([]byte, 1024), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(blobs, "old.incomplete")
+	if err := os.WriteFile(stale, make([]byte, 2048), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := since.Add(-10 * time.Minute)
+	_ = os.Chtimes(stale, oldTime, oldTime)
+
+	path, size, ok := FindActiveHFDownload(hubDir, "unsloth/Qwen3.5-2B-GGUF", since)
+	if !ok || path != active || size != 1024 {
+		t.Fatalf("FindActiveHFDownload = (%q, %d, %v), want (%q, 1024, true)", path, size, ok, active)
+	}
+	if _, _, ok := FindActiveHFDownload(hubDir, "unsloth/other-repo", since); ok {
+		t.Fatal("expected no match for different repo")
 	}
 }

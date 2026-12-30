@@ -220,10 +220,10 @@ func TestRunEvalScoringAndDifficulty(t *testing.T) {
 	if r := byID["alt"]; r.ExactMatch || !r.Acceptable || !r.TopLevelMatch || !r.MustMatchOK {
 		t.Fatalf("unexpected alt result: %+v", r)
 	}
-	if r := byID["toplevel-fp"]; r.ExactMatch || r.Acceptable || !r.TopLevelMatch || !r.FalsePositive || !r.RegexValid {
+	if r := byID["toplevel-fp"]; r.ExactMatch || r.Acceptable || !r.TopLevelMatch || r.FalsePositive || !r.RegexValid || r.ProposedRegex != `\bdocs\.rs\b` {
 		t.Fatalf("unexpected toplevel-fp result: %+v", r)
 	}
-	if r := byID["bad-regex"]; r.RegexValid || r.MustMatchOK || r.FalsePositive {
+	if r := byID["bad-regex"]; !r.RegexValid || !r.MustMatchOK || r.FalsePositive || r.ProposedRegex != `\bcrates\.io\b` {
 		t.Fatalf("unexpected bad-regex result: %+v", r)
 	}
 	if r := byID["missing"]; !r.Missing || r.ExactMatch || r.RegexValid {
@@ -246,12 +246,35 @@ func TestRunEvalScoringAndDifficulty(t *testing.T) {
 		t.Fatalf("unexpected common stats: %+v", common)
 	}
 	tricky := m.ByDifficulty["tricky"]
-	if tricky.Count != 2 || tricky.FalsePosRate != 0.5 || tricky.RegexValid != 0.5 {
+	if tricky.Count != 2 || tricky.FalsePosRate != 0 || tricky.RegexValid != 1.0 {
 		t.Fatalf("unexpected tricky stats: %+v", tricky)
 	}
 	niche := m.ByDifficulty["niche"]
 	if niche.Count != 2 || niche.AcceptRate != 0.5 || niche.ExactRate != 0 {
 		t.Fatalf("unexpected niche stats: %+v", niche)
+	}
+}
+
+func TestScoreEvalItemBadRegexAndFP(t *testing.T) {
+	fpItem := EvalItem{
+		ID:               "fp",
+		Item:             ItemSummary{Key: "docs.rs", Source: "web"},
+		ExpectedCategory: []string{"Work", "Coding"},
+		MustNotMatch:     []string{"docs.google.com"},
+	}
+	res := scoreEvalItem(fpItem, Proposal{Key: "docs.rs", Action: "assign", Category: []string{"Work", "Docs"}, Regex: `docs\.`}, true)
+	if !res.FalsePositive || !res.RegexValid {
+		t.Fatalf("expected false positive for overly broad regex, got %+v", res)
+	}
+
+	badItem := EvalItem{
+		ID:               "bad",
+		Item:             ItemSummary{Key: "crates.io", Source: "web"},
+		ExpectedCategory: []string{"Work", "Coding"},
+	}
+	res = scoreEvalItem(badItem, Proposal{Key: "crates.io", Action: "assign", Category: []string{"Work", "Coding"}, Regex: `[unclosed`}, true)
+	if res.RegexValid {
+		t.Fatalf("expected invalid regex, got %+v", res)
 	}
 }
 

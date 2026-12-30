@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -63,10 +64,13 @@ func TestProposalResponseSchema(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing item properties")
 	}
-	for _, field := range []string{"key", "action", "category", "regex", "reason", "issue"} {
+	for _, field := range []string{"key", "action", "category", "reason", "issue"} {
 		if _, exists := itemProps[field]; !exists {
 			t.Errorf("missing required item property %q", field)
 		}
+	}
+	if _, exists := itemProps["regex"]; exists {
+		t.Errorf("schema should not ask LLM to emit regex")
 	}
 
 	raw[0] = 'X'
@@ -93,7 +97,7 @@ func TestBuildPrompts(t *testing.T) {
 	}
 
 	sysU, userU := BuildPrompts("uncategorized", cats, batch)
-	for _, want := range []string{"Work > Coding", "Comms > Email", "assign", "new_category", `github\.com`} {
+	for _, want := range []string{"Work > Coding", "Comms > Email", "assign", "new_category", "deterministically"} {
 		if !strings.Contains(sysU, want) {
 			t.Errorf("uncategorized system prompt missing %q:\n%s", want, sysU)
 		}
@@ -136,7 +140,7 @@ func TestRunBatches(t *testing.T) {
 	if len(props) != 2 {
 		t.Fatalf("expected 2 proposals, got %d", len(props))
 	}
-	if props[0].Key != "item-a" || props[1].Action != "keep" {
+	if props[0].Key != "item-a" || props[0].Regex != `\bitem[\s_-]+a\b` || props[1].Action != "keep" || props[1].Regex != "" {
 		t.Fatalf("unexpected proposals: %+v", props)
 	}
 
@@ -174,6 +178,61 @@ func TestValidateProposals(t *testing.T) {
 	}
 	if len(rejected) != len(in)-2 {
 		t.Fatalf("expected %d rejected proposals, got %d: %+v", len(in)-2, len(rejected), rejected)
+	}
+}
+
+func TestBuildDeterministicRegex(t *testing.T) {
+	cases := []struct {
+		key    string
+		source string
+		match  []string
+		reject []string
+	}{
+		{
+			key:    "code-oss",
+			source: "window",
+			match:  []string{"Code - OSS", "code-oss"},
+			reject: []string{"codecanyon.net", "codewars.com"},
+		},
+		{
+			key:    "android-studio",
+			source: "window",
+			match:  []string{"Android Studio", "android-studio"},
+			reject: []string{"androidpolice.com", "studio.youtube.com"},
+		},
+		{
+			key:    "youtube.com/watch?v=go-concurrency",
+			source: "web",
+			match:  []string{"youtube.com/watch?v=go-concurrency"},
+			reject: []string{"netflix", "youtube.com/watch?v=pasta-recipe"},
+		},
+		{
+			key:    "https://github.com",
+			source: "web",
+			match:  []string{"https://github.com/foo/bar", "github.com"},
+			reject: []string{"mygithub.com", "gitlab.com"},
+		},
+	}
+
+	for _, tc := range cases {
+		pat := BuildDeterministicRegex(tc.key, tc.source)
+		if pat == "" {
+			t.Fatalf("empty regex for %q", tc.key)
+		}
+		re, err := regexp.Compile("(?i)" + pat)
+		if err != nil {
+			t.Fatalf("invalid RE2 %q for %q: %v", pat, tc.key, err)
+		}
+		for _, m := range tc.match {
+			if !re.MatchString(m) {
+				t.Errorf("pattern %q (from %q) should match %q", pat, tc.key, m)
+			}
+		}
+		for _, r := range tc.reject {
+			if re.MatchString(r) {
+				t.Errorf("pattern %q (from %q) should reject %q", pat, tc.key, r)
+			}
+		}
 	}
 }
 

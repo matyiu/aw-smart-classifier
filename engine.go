@@ -29,7 +29,7 @@ const (
 	defaultGPULayers  = 99
 	defaultFlashAttn  = "on"
 	defaultCacheType  = "q4_0"
-	llamaReleaseURL   = "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"
+	llamaReleaseURL   = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10"
 	maxStderrTail     = 4096
 )
 
@@ -231,67 +231,97 @@ func EnsureLlamaServer(ctx context.Context, cfg EngineConfig) (string, error) {
 		return "", fmt.Errorf("github releases API returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 
-	var release struct {
+	var releases []struct {
 		Assets []GHAsset `json:"assets"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
+	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
 		return "", fmt.Errorf("decode llama.cpp release metadata: %w", err)
 	}
 
-	asset, err := SelectLlamaAsset(release.Assets, hasCUDA)
-	if err != nil {
-		return "", err
+	var asset GHAsset
+	var releaseAssets []GHAsset
+	found := false
+	for _, rel := range releases {
+		if a, err := SelectLlamaAsset(rel.Assets, hasCUDA); err == nil {
+			asset = a
+			releaseAssets = rel.Assets
+			found = true
+			break
+		}
+	}
+	if !found {
+		return "", errors.New("no compatible llama-server Linux x64 release asset found")
 	}
 
 	if err := os.MkdirAll(cfg.CacheDir, 0o755); err != nil {
 		return "", fmt.Errorf("create cache dir %s: %w", cfg.CacheDir, err)
 	}
 
-	dlReq, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.BrowserDownloadURL, nil)
-	if err != nil {
-		return "", err
-	}
-	dlReq.Header.Set("User-Agent", "aw-smart-classifier")
-
-	dlResp, err := client.Do(dlReq)
-	if err != nil {
-		return "", fmt.Errorf("download %s: %w", asset.Name, err)
-	}
-	defer dlResp.Body.Close()
-
-	if dlResp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("download %s returned HTTP %d", asset.Name, dlResp.StatusCode)
-	}
-
-	tmpFile, err := os.CreateTemp("", "llama-server-*"+filepath.Ext(asset.Name))
-	if err != nil {
-		return "", err
-	}
-	tmpPath := tmpFile.Name()
-	defer os.Remove(tmpPath)
-
-	if _, err := io.Copy(tmpFile, dlResp.Body); err != nil {
-		tmpFile.Close()
-		return "", fmt.Errorf("save archive %s: %w", asset.Name, err)
-	}
-	if err := tmpFile.Close(); err != nil {
+	if err := downloadAndExtractAsset(ctx, client, asset, cfg.CacheDir); err != nil {
 		return "", err
 	}
 
-	lower := strings.ToLower(asset.Name)
-	if strings.HasSuffix(lower, ".zip") {
-		err = extractZip(tmpPath, cfg.CacheDir)
-	} else {
-		err = extractTarGz(tmpPath, cfg.CacheDir)
-	}
-	if err != nil {
-		return "", fmt.Errorf("extract %s: %w", asset.Name, err)
+	if strings.Contains(strings.ToLower(asset.Name), "cuda") {
+		cudartName := "cudart-" + asset.Name
+		for _, a := range releaseAssets {
+			if a.Name == cudartName {
+				if err := downloadAndExtractAsset(ctx, client, a, cfg.CacheDir); err != nil {
+					return "", err
+				}
+				break
+			}
+		}
 	}
 
 	if _, err := os.Stat(cached); err != nil {
 		return "", fmt.Errorf("extracted %s but llama-server binary missing in %s", asset.Name, cfg.CacheDir)
 	}
 	return cached, nil
+}
+
+func downloadAndExtractAsset(ctx context.Context, client *http.Client, asset GHAsset, destDir string) error {
+	fmt.Fprintf(os.Stderr, "downloading %s...\n", asset.Name)
+	dlReq, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.BrowserDownloadURL, nil)
+	if err != nil {
+		return err
+	}
+	dlReq.Header.Set("User-Agent", "aw-smart-classifier")
+
+	dlResp, err := client.Do(dlReq)
+	if err != nil {
+		return fmt.Errorf("download %s: %w", asset.Name, err)
+	}
+	defer dlResp.Body.Close()
+
+	if dlResp.StatusCode != http.StatusOK {
+		return fmt.Errorf("download %s returned HTTP %d", asset.Name, dlResp.StatusCode)
+	}
+
+	tmpFile, err := os.CreateTemp("", "llama-server-*"+filepath.Ext(asset.Name))
+	if err != nil {
+		return err
+	}
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
+
+	if _, err := io.Copy(tmpFile, dlResp.Body); err != nil {
+		tmpFile.Close()
+		return fmt.Errorf("save archive %s: %w", asset.Name, err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		return err
+	}
+
+	lower := strings.ToLower(asset.Name)
+	if strings.HasSuffix(lower, ".zip") {
+		err = extractZip(tmpPath, destDir)
+	} else {
+		err = extractTarGz(tmpPath, destDir)
+	}
+	if err != nil {
+		return fmt.Errorf("extract %s: %w", asset.Name, err)
+	}
+	return nil
 }
 
 func shouldExtractEntry(base string) bool {

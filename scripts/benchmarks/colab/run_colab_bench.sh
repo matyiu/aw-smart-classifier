@@ -132,26 +132,179 @@ for ver in "${VERSIONS[@]}"; do
 done
 
 ensure_llama_server() {
-  if [[ -x "${BIN_DIR}/llama-server" ]]; then
-    echo "${BIN_DIR}/llama-server"
+  local local_llama_dir="/content/aw-llama-bin"
+  if [[ -x "${local_llama_dir}/llama-server" ]]; then
+    echo "${local_llama_dir}/llama-server"
     return 0
   fi
   if command -v llama-server >/dev/null 2>&1; then
     command -v llama-server
     return 0
   fi
-  echo "Installing CUDA llama-server once into ${BIN_DIR}..." >&2
-  # Use v4 binary's built-in auto-installer once, then reuse the cached binary forever.
-  local installer="${BIN_DIR}/aw-bench-v4"
-  [[ -x "$installer" ]] || installer="${BIN_DIR}/aw-bench-${VERSIONS[-1]}"
-  "$installer" --eval --eval-dataset "$DATASET_PATH" --cache-dir "$BIN_DIR" \
-    --base-url "" --model-path "/nonexistent-bootstrap.gguf" >/dev/null 2>&1 || true
   if [[ -x "${BIN_DIR}/llama-server" ]]; then
     echo "${BIN_DIR}/llama-server"
     return 0
   fi
-  echo "error: failed to install llama-server into ${BIN_DIR}" >&2
-  exit 1
+
+  echo "Installing CUDA llama-server (cached archives in ${BIN_DIR}, extracted to ${local_llama_dir})..." >&2
+  mkdir -p "$local_llama_dir"
+
+  local bin_path
+  if ! bin_path="$(python3 - "$BIN_DIR" "$local_llama_dir" <<'PY'
+import json
+import os
+import shutil
+import stat
+import sys
+import tarfile
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+
+cache_dir = Path(sys.argv[1])
+extract_dir = Path(sys.argv[2])
+cache_dir.mkdir(parents=True, exist_ok=True)
+extract_dir.mkdir(parents=True, exist_ok=True)
+
+def pick_asset(assets):
+    best_score = -1
+    best = None
+    for a in assets:
+        name = a["name"].lower()
+        if not name.endswith((".tar.gz", ".tgz", ".zip")):
+            continue
+        if name.startswith("cudart-"):
+            continue
+        if "linux" not in name and "ubuntu" not in name:
+            continue
+        if "x64" not in name and "x86_64" not in name:
+            continue
+        if any(x in name for x in ("arm64", "aarch64", "rocm", "sycl", "opencl", "musa", "cann", "kompute")):
+            continue
+        is_cuda = "cuda" in name
+        if not is_cuda:
+            continue
+        if "12" in name:
+            score = 100
+        elif "13" in name:
+            score = 90
+        else:
+            score = 80
+        if name.endswith((".tar.gz", ".tgz")):
+            score += 5
+        if score > best_score:
+            best_score = score
+            best = a
+    return best
+
+def extract_archive(archive_path: Path, dest: Path):
+    name = archive_path.name.lower()
+    if name.endswith(".zip"):
+        with zipfile.ZipFile(archive_path) as zf:
+            zf.extractall(dest)
+    else:
+        with tarfile.open(archive_path, "r:*") as tf:
+            tf.extractall(dest)
+    # Flatten single nested directory if present
+    for found in dest.rglob("llama-server"):
+        if found.is_file() and found.parent != dest:
+            for item in found.parent.iterdir():
+                target = dest / item.name
+                if target.exists():
+                    if target.is_dir():
+                        shutil.rmtree(target)
+                    else:
+                        target.unlink()
+                shutil.move(str(item), str(target))
+            break
+
+def download(url: str, dest: Path, headers: dict):
+    if dest.exists() and dest.stat().st_size > 0:
+        sys.stderr.write(f"[cache] {dest.name}\n")
+        return
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    sys.stderr.write(f"[download] {dest.name}...\n")
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=300) as resp, open(tmp, "wb") as out:
+        shutil.copyfileobj(resp, out)
+    tmp.replace(dest)
+
+headers = {
+    "Accept": "application/vnd.github+json",
+    "User-Agent": "aw-smart-classifier",
+}
+gh_token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+if gh_token:
+    headers["Authorization"] = f"Bearer {gh_token}"
+
+# Prefer already-cached archives on Drive to avoid hitting GitHub API rate limits.
+cached_main = sorted(
+    p for p in cache_dir.iterdir()
+    if p.is_file() and "llama-" in p.name.lower() and "cuda" in p.name.lower()
+    and not p.name.lower().startswith("cudart-")
+    and p.name.lower().endswith((".tar.gz", ".tgz", ".zip"))
+)
+cached_cudart = sorted(
+    p for p in cache_dir.iterdir()
+    if p.is_file() and p.name.lower().startswith("cudart-")
+    and p.name.lower().endswith((".tar.gz", ".tgz", ".zip"))
+)
+
+if cached_main:
+    extract_archive(cached_main[-1], extract_dir)
+    if cached_cudart:
+        extract_archive(cached_cudart[-1], extract_dir)
+else:
+    api_url = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10"
+    try:
+        req = urllib.request.Request(api_url, headers=headers)
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            releases = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", errors="replace")[:300]
+        sys.stderr.write(f"error: GitHub releases API returned HTTP {e.code}: {body}\n")
+        if e.code == 403:
+            sys.stderr.write("hint: Colab shared IPs can hit GitHub's 60 req/hr limit; add a read-only GH_TOKEN in Colab Secrets.\n")
+        sys.exit(1)
+
+    asset = None
+    rel_assets = []
+    for rel in releases:
+        a = pick_asset(rel.get("assets", []))
+        if a:
+            asset = a
+            rel_assets = rel.get("assets", [])
+            break
+    if not asset:
+        sys.stderr.write("error: no compatible CUDA Linux x64 llama-server release found.\n")
+        sys.exit(1)
+
+    main_archive = cache_dir / asset["name"]
+    download(asset["browser_download_url"], main_archive, {"User-Agent": "aw-smart-classifier"})
+    extract_archive(main_archive, extract_dir)
+
+    cudart_name = "cudart-" + asset["name"]
+    for a in rel_assets:
+        if a["name"] == cudart_name:
+            cudart_archive = cache_dir / a["name"]
+            download(a["browser_download_url"], cudart_archive, {"User-Agent": "aw-smart-classifier"})
+            extract_archive(cudart_archive, extract_dir)
+            break
+
+llama_bin = extract_dir / "llama-server"
+if not llama_bin.exists():
+    sys.stderr.write(f"error: llama-server missing after extracting into {extract_dir}\n")
+    sys.exit(1)
+
+llama_bin.chmod(llama_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+print(llama_bin)
+PY
+  )"; then
+    echo "error: failed to install llama-server (see error above)" >&2
+    exit 1
+  fi
+  echo "$bin_path"
 }
 
 wait_for_health() {
@@ -251,7 +404,8 @@ for entry in "${MODELS[@]}"; do
     fi
 
     echo "[server] ${slug} | slots=${BENCH_SLOTS} | ctx/slot=${BENCH_CTX_PER_SLOT} (total=${TOTAL_CTX}) | kv=${cache_type}"
-    "$LLAMA_BIN" \
+    LLAMA_LIB_DIR="$(dirname "$LLAMA_BIN")"
+    LD_LIBRARY_PATH="${LLAMA_LIB_DIR}:${LD_LIBRARY_PATH:-}" "$LLAMA_BIN" \
       -m "$local_gguf" \
       --no-mmproj \
       -np "$BENCH_SLOTS" \

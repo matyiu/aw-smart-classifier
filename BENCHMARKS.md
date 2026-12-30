@@ -98,6 +98,33 @@ Raw per-run JSON files are stored locally under `.cache/eval-*.json` (gitignored
 
 ---
 
+## v4 — Strict `category` `enum` + `"NEW"` Sentinel + Missing-Item Retry
+
+**Date:** 2026-12-30  
+**Commit:** `e0e10fa`  
+**Flags:** identical to v3 (`--engine llama-server --ctx 4096 --fa on --no-mmproj -np 1 --explain none`). Adds dynamic `category` JSON schema `enum` (all existing category paths + `"NEW"`), `new_category` field, and 1× missing-item retry per batch.
+
+| Model | Batch | Cache | Exact | Accept | Top-Level | Action | Regex | Must-Match | FP | Missing | Elapsed | Items/s | Speed vs v1 |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`unsloth/Qwen3.5-4B-GGUF:Q4_K_M`** | 12 | `q4_0` | **72.6%** (+8.0%) | **82.4%** (+7.4%) | **89.4%** (+4.0%) | **82.8%** | **100.0%** | 64.6% | **1.4%** | **0.0%** | `338.51s` | 1.48 | **+53.4% (2.15×)** |
+| `unsloth/Qwen3.5-2B-GGUF:Q4_K_M` | 12 | `q4_0` | 42.2% (+27.8%) | 53.4% (+35.4%) | 70.6% (+43.4%) | 62.8% | **100.0%** | 64.4% | **1.4%** | **0.0%** | `281.38s` | 1.78 | +22.5% |
+| `unsloth/Qwen3.5-2B-GGUF:Q4_K_M` | 16 | `q4_0` | 41.0% (+29.0%) | 50.8% (+35.2%) | 65.4% (+38.6%) | 56.0% | 97.2% | 62.0% | **1.4%** | 2.8% | `272.73s` | 1.83 | +13.0% |
+| `unsloth/Qwen3.5-2B-GGUF:Q4_K_M` | 12 | `q8_0` | 39.4% (+25.4%) | 50.6% (+32.8%) | 66.6% (+38.8%) | 55.2% | 98.0% | 64.8% | **1.4%** | 2.0% | **`270.87s`** | **1.85** | +28.6% |
+| `ibm-granite/granite-4.2-3b-GGUF:Q4_K_M` | 12 | `q4_0` | 34.4% (+16.6%) | 43.6% (+20.6%) | 63.4% (+26.6%) | 30.0% | 99.4% | **65.6%** | **1.4%** | 0.6% | `503.32s` | 0.99 | +33.2% |
+| `unsloth/Phi-4-mini-instruct-GGUF:Q4_K_M` | 12 | `q4_0` | 24.2% (+17.4%) | 31.6% (+22.4%) | 53.6% (+37.4%) | 73.6% | 99.8% | 61.6% | **1.4%** | 0.2% | `450.65s` | 1.11 | +46.8% |
+
+*(Deltas in parentheses are vs. v3.)*  
+**Total pure processing time:** `56.37 min` (v1) → `49.39 min` (v2) → `31.92 min` (v3) → **`35.29 min` (v4 — +37.4% faster vs v1, classifying nearly 100% of items!)**.
+
+### Key Takeaways (v4)
+1. **Strict `category` `enum` + `"NEW"` sentinel was the single biggest accuracy jump of the entire project:**
+   - **`Qwen3.5-4B`:** **`82.4%` Accept / `89.4%` Top-Level / `72.6%` Exact / `82.8%` Action / `0.0%` Missing / `100.0%` Regex / `1.4%` FP** — in just **`338.5s`** (**~20–34s for a 30–50 item daily run**, **2.15× faster** than v1!).
+   - **`Qwen3.5-2B` (`b12`, `q4_0`):** **tripled** Accept (`18.0% → 53.4%`), jumped **`+43.4 pts`** on Top-Level (`27.2% → 70.6%`), and hit **`0.0%` Missing / `100.0%` Regex / `1.4%` FP**, retaking 2nd place ahead of `granite-4.2-3b` (`43.6%`) at nearly `2×` the speed.
+   - **`granite-4.2-3b` (`+20.6%`)** and **`Phi-4-mini` (`+22.4%`)** also jumped dramatically, though still well behind `Qwen3.5-4B`.
+2. **FP converged to exactly `1.4%` across all 6 runs**, confirming remaining FPs are driven by the deterministic regex on bare ambiguous domains in the synthetic dataset rather than model hallucinations.
+3. **`b12` + `q4_0`** is the consistent #1 configuration for both `Qwen3.5-2B` and `Qwen3.5-4B`.
+
+---
+
 ## Planned Versions
-- **v4:** Strict JSON schema `category` `enum` + `"NEW"` sentinel + zero-missing enforcement — full 6-run sweep.
-- **v5:** Clean statistical A/B test on v4 comparing fresh **`none` → `before` → `after`** (ideally with repeated runs per config).
+- **v5:** Clean statistical A/B test on v4 comparing fresh **`none` → `before` → `after`** (`--explain`).

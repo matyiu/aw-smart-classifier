@@ -45,7 +45,32 @@ Raw per-run JSON files are stored locally under `.cache/eval-*.json` (gitignored
 
 ---
 
+## v2 — Deterministic Go Regex + Live HF Download Progress Ticker
+
+**Date:** 2026-12-30  
+**Commit:** `48db609`  
+**Flags:** identical to v1 (`--engine llama-server --ctx 4096 --fa on --no-mmproj -np 1`, same 6 model/flag configs). Only change: `regex` removed from LLM JSON schema/prompt and generated deterministically in Go from `(key, source)`.
+
+| Model | Batch | Cache | Exact | Accept | Top-Level | Regex | Must-Match | FP | Missing | Elapsed | Items/s | Speed vs v1 |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`unsloth/Qwen3.5-4B-GGUF:Q4_K_M`** | 12 | `q4_0` | **71.6%** (+11.0%) | **79.4%** (+11.2%) | **87.8%** (+11.6%) | **99.4%** | **65.4%** (+21.2%) | 1.4% (-0.2%) | **0.6%** (-17.2%) | 703.43s | 0.71 | +3.1% |
+| `ibm-granite/granite-4.2-3b-GGUF:Q4_K_M` | 12 | `q4_0` | 18.8% (+2.6%) | 23.0% (+2.6%) | 37.0% (+6.2%) | 92.0% | 64.0% (+16.0%) | 1.4% (-3.4%) | 8.0% (+4.0%) | 631.85s | 0.79 | +16.1% |
+| `unsloth/Qwen3.5-2B-GGUF:Q4_K_M` | 12 | `q8_0` | 15.8% (-8.0%) | 19.4% (-9.4%) | 27.4% (-18.8%) | 85.0% | 54.6% (+22.8%) | **1.0%** (-13.6%) | 15.0% (-9.6%) | 313.14s | 1.60 | **+17.4%** |
+| `unsloth/Qwen3.5-2B-GGUF:Q4_K_M` | 16 | `q4_0` | 14.6% (-2.8%) | 18.8% (-4.6%) | 30.2% (-9.2%) | 78.4% | 52.4% (+18.0%) | **1.0%** (-5.6%) | 21.6% (-3.8%) | 291.93s | 1.71 | +6.9% |
+| `unsloth/Qwen3.5-2B-GGUF:Q4_K_M` | 12 | `q4_0` | 12.8% (-9.2%) | 15.6% (-12.6%) | 21.6% (-26.8%) | 73.6% | 46.8% (+6.8%) | 1.2% (-13.2%) | 26.4% (+6.6%) | 307.76s | 1.62 | +15.3% |
+| `unsloth/Phi-4-mini-instruct-GGUF:Q4_K_M` | 12 | `q4_0` | 8.6% (-5.8%) | 11.4% (-6.4%) | 16.6% (-17.2%) | 93.4% | 60.8% (+39.6%) | 1.4% (+0.6%) | 6.6% (-20.8%) | 715.18s | 0.70 | +15.6% |
+
+**Total pure processing time:** `3,382.48s` (`56.37 min`) → **`2,963.28s` (`49.39 min`, +12.4% faster)**.
+
+### Key Takeaways (v2)
+1. **Universal safety & speed win:** Every single model landed at **`1.0%–1.4%` FP** (down up to `13.6 pts`!), **`+6.8%` to `+39.6%` Must-Match OK**, **`100%` valid RE2** on all non-missing items, and **`+3.1%` to `+17.4%` faster**.
+2. **`Qwen3.5-4B` leaped forward:** **`79.4%` Accept / `87.8%` Top-Level / `0.6%` Missing / `1.4%` FP** (only 3 skipped items out of 500) — and finished `22.7s` faster despite classifying 86 more items than v1.
+3. **`granite-4.2-3b` overtook `Qwen3.5-2B` on v2:** `23.0%` Accept / `37.0%` Top-Level / `1.4%` FP, though still far behind `4B`.
+4. **Weaker models (`2B`, `Phi-4-mini`) still spam `new_category` without strict `enum`**, explaining why their Accept dipped until strict `category` `enum` + `"NEW"` sentinel lands in v4.
+
+---
+
 ## Planned Versions
-- **v2:** Built-in live HF download progress ticker (`engine.go`) + deterministic Go regex generation (`prompt.go`).
-- **v3:** Strict JSON schema `category` `enum` (existing categories + `"NEW"` sentinel).
-- **v4:** Optional `--explain` (`none` default | `before` | `after`) A/B test on the winning model.
+- **v3:** Optional `--explain` flag (`none` default | `before` | `after`) — full 6-run sweep with `none`.
+- **v4:** Strict JSON schema `category` `enum` + `"NEW"` sentinel + zero-missing enforcement — full 6-run sweep.
+- **v5:** Clean statistical A/B test on v4 comparing fresh **`none` → `before` → `after`**.

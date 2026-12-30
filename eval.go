@@ -47,7 +47,7 @@ func RunEval(ctx context.Context, eng Engine, dataset EvalDataset, cfg EngineCon
 		for i, gi := range group {
 			items[i] = gi.Item
 		}
-		proposals, batches, err := RunBatches(ctx, eng, mode, categories, items, batchSize)
+		proposals, batches, err := RunBatches(ctx, eng, mode, categories, items, batchSize, cfg.Explain)
 		if err != nil {
 			return EvalReport{}, fmt.Errorf("eval mode %s: %w", mode, err)
 		}
@@ -250,6 +250,7 @@ func computeEvalMetrics(cfg EngineConfig, batchSize int, results []EvalResult, e
 		CtxSize:        cfg.CtxSize,
 		FlashAttn:      cfg.FlashAttn,
 		CacheType:      cfg.CacheType,
+		Explain:        normalizeExplainMode(cfg.Explain),
 		TotalItems:     total,
 		ElapsedSeconds: elapsed,
 		Batches:        batches,

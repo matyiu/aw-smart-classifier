@@ -64,13 +64,37 @@ func TestProposalResponseSchema(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing item properties")
 	}
-	for _, field := range []string{"key", "action", "category", "reason", "issue"} {
+	for _, field := range []string{"key", "action", "category", "issue"} {
 		if _, exists := itemProps[field]; !exists {
 			t.Errorf("missing required item property %q", field)
 		}
 	}
-	if _, exists := itemProps["regex"]; exists {
-		t.Errorf("schema should not ask LLM to emit regex")
+	for _, excluded := range []string{"regex", "reason"} {
+		if _, exists := itemProps[excluded]; exists {
+			t.Errorf("default schema should not ask LLM to emit %q", excluded)
+		}
+	}
+
+	for _, mode := range []string{"before", "after"} {
+		var s struct {
+			Properties struct {
+				Proposals struct {
+					Items struct {
+						Required []string `json:"required"`
+					} `json:"items"`
+				} `json:"proposals"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(ProposalResponseSchemaFor(mode), &s); err != nil {
+			t.Fatalf("explain=%s schema invalid: %v", mode, err)
+		}
+		req := s.Properties.Proposals.Items.Required
+		if mode == "before" && !reflect.DeepEqual(req, []string{"key", "reason", "action", "category", "issue"}) {
+			t.Fatalf("explain=before order = %v", req)
+		}
+		if mode == "after" && !reflect.DeepEqual(req, []string{"key", "action", "category", "reason", "issue"}) {
+			t.Fatalf("explain=after order = %v", req)
+		}
 	}
 
 	raw[0] = 'X'

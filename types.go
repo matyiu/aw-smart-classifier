@@ -134,6 +134,7 @@ type EvalMetrics struct {
 	CtxSize        int                        `json:"ctx_size"`
 	FlashAttn      string                     `json:"flash_attn"`
 	CacheType      string                     `json:"cache_type"`
+	Explain        string                     `json:"explain,omitempty"`
 	TotalItems     int                        `json:"total_items"`
 	ElapsedSeconds float64                    `json:"elapsed_seconds"`
 	ItemsPerSec    float64                    `json:"items_per_sec"`

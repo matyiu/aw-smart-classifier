@@ -53,10 +53,73 @@ var rejectedExactPatterns = map[string]string{
 	"chat":  "generic single-word pattern causes false positives",
 }
 
+func normalizeExplainMode(explain string) string {
+	switch strings.ToLower(strings.TrimSpace(explain)) {
+	case "before":
+		return "before"
+	case "after":
+		return "after"
+	default:
+		return "none"
+	}
+}
+
 func ProposalResponseSchema() json.RawMessage {
-	out := make(json.RawMessage, len(proposalSchema))
-	copy(out, proposalSchema)
-	return out
+	return ProposalResponseSchemaFor("none")
+}
+
+func ProposalResponseSchemaFor(explain string) json.RawMessage {
+	switch normalizeExplainMode(explain) {
+	case "before":
+		return json.RawMessage(`{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["proposals"],
+  "properties": {
+    "proposals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "reason", "action", "category", "issue"],
+        "properties": {
+          "key": { "type": "string" },
+          "reason": { "type": "string" },
+          "action": { "type": "string", "enum": ["assign", "new_category", "reclassify", "keep"] },
+          "category": { "type": "array", "items": { "type": "string" } },
+          "issue": { "type": "string", "enum": ["", "false_positive", "false_negative"] }
+        }
+      }
+    }
+  }
+}`)
+	case "after":
+		out := make(json.RawMessage, len(proposalSchema))
+		copy(out, proposalSchema)
+		return out
+	default:
+		return json.RawMessage(`{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["proposals"],
+  "properties": {
+    "proposals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "action", "category", "issue"],
+        "properties": {
+          "key": { "type": "string" },
+          "action": { "type": "string", "enum": ["assign", "new_category", "reclassify", "keep"] },
+          "category": { "type": "array", "items": { "type": "string" } },
+          "issue": { "type": "string", "enum": ["", "false_positive", "false_negative"] }
+        }
+      }
+    }
+  }
+}`)
+	}
 }
 
 func BuildPrompts(mode string, categories [][]string, batch []ItemSummary) (systemPrompt, userPrompt string) {
@@ -122,15 +185,19 @@ func stripLLMWrapper(raw string) string {
 	return s
 }
 
-func RunBatches(ctx context.Context, eng Engine, mode string, categories [][]string, items []ItemSummary, batchSize int) ([]Proposal, int, error) {
+func RunBatches(ctx context.Context, eng Engine, mode string, categories [][]string, items []ItemSummary, batchSize int, explain ...string) ([]Proposal, int, error) {
 	if len(items) == 0 {
 		return nil, 0, nil
 	}
 	if batchSize <= 0 {
 		batchSize = defaultBatchSize
 	}
+	exp := "none"
+	if len(explain) > 0 {
+		exp = normalizeExplainMode(explain[0])
+	}
 
-	schema := ProposalResponseSchema()
+	schema := ProposalResponseSchemaFor(exp)
 	var all []Proposal
 	batches := 0
 	totalBatches := (len(items) + batchSize - 1) / batchSize

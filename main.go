@@ -34,6 +34,7 @@ func main() {
 	ngl := flag.Int("ngl", 99, "GPU layers to offload")
 	flashAttn := flag.String("flash-attn", "on", "Flash attention mode (on/off/auto)")
 	cacheType := flag.String("cache-type", "q4_0", "KV cache quantization type (q4_0, q8_0, f16)")
+	explain := flag.String("explain", "none", "Include reason field in LLM output: none, before, or after")
 	ollamaURL := flag.String("ollama-url", "http://127.0.0.1:11434", "Ollama API URL")
 
 	backupDir := flag.String("backup-dir", ".", "Directory for timestamped AW class backups")
@@ -56,6 +57,9 @@ func main() {
 	if *mode != "uncategorized" && *mode != "full" {
 		fatalf("invalid --mode %q (expected uncategorized or full)", *mode)
 	}
+	if *explain != "none" && *explain != "before" && *explain != "after" {
+		fatalf("invalid --explain %q (expected none, before, or after)", *explain)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -75,6 +79,7 @@ func main() {
 		GPULayers:   *ngl,
 		FlashAttn:   *flashAttn,
 		CacheType:   *cacheType,
+		Explain:     *explain,
 		OllamaURL:   *ollamaURL,
 		OllamaModel: *model,
 	}
@@ -128,7 +133,7 @@ func main() {
 	}
 
 	llmStart := time.Now()
-	rawProposals, batches, err := RunBatches(ctx, eng, *mode, categories, items, *batchSize)
+	rawProposals, batches, err := RunBatches(ctx, eng, *mode, categories, items, *batchSize, *explain)
 	if err != nil {
 		fatalf("classify batches: %v", err)
 	}

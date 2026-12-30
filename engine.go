@@ -48,6 +48,7 @@ type EngineConfig struct {
 	GPULayers   int
 	FlashAttn   string
 	CacheType   string
+	Explain     string
 	ExtraArgs   []string
 	OllamaURL   string
 	OllamaModel string

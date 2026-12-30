@@ -23,7 +23,7 @@ LOCAL_MODEL_DIR="${BENCH_LOCAL_MODEL_DIR:-/content/aw-models}"
 DATASET_PATH="${BENCH_DATASET_PATH:-${REPO_ROOT}/testdata/benchmark_dataset.json}"
 
 BENCH_RUNS="${BENCH_RUNS:-5}"
-BENCH_SLOTS="${BENCH_SLOTS:-5}"
+BENCH_SLOTS="${BENCH_SLOTS:-12}"
 BENCH_CTX_PER_SLOT="${BENCH_CTX_PER_SLOT:-4096}"
 BENCH_BATCH_SIZE="${BENCH_BATCH_SIZE:-12}"
 BENCH_CACHE_TYPE="${BENCH_CACHE_TYPE:-q4_0}"
@@ -454,6 +454,7 @@ for entry in "${MODELS[@]}"; do
       --no-mmproj \
       -np "$BENCH_SLOTS" \
       -c "$TOTAL_CTX" \
+      --kv-unified \
       -ngl 99 \
       -fa on \
       -ctk "$cache_type" \

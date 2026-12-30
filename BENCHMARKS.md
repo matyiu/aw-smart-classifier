@@ -4,6 +4,18 @@ All runs use the 500-item synthetic dataset (`testdata/benchmark_dataset.json`) 
 
 **Targets:** `Accept >= 90%` · `FP <= 1%` · `Missing ~0%` · daily run (30–50 items) `<= 60s`.
 
+## What the Metrics Mean
+| Column | Plain Meaning |
+|---|---|
+| **Exact** | Matches the exact expected category path (e.g., `Work > Coding`). |
+| **Accept** | Exact match **or** a pre-approved acceptable alternative category. |
+| **Top-Level** | Right broad bucket (e.g., `Work` vs `Media`), even if the subcategory differs. |
+| **Action** | Right action (`assign`, `new_category`, `reclassify`, or `keep`). |
+| **Regex** | Valid RE2 pattern (non-missing items that compile cleanly). |
+| **FP** | False positive: rule matches an unrelated/wrong-polarity item it must **not** match. |
+| **Missing** | Items the model skipped (no proposal returned). |
+| **Elapsed** | Total wall-clock seconds to process all 500 benchmark items. |
+
 > [!WARNING]
 > **Single-run numbers (`n = 1`):** Each row is one local run. Use the [Colab 5× runner](./scripts/benchmarks/colab/README.md) for median ± IQR before publishing close comparisons.
 

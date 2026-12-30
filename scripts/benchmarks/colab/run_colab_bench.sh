@@ -123,12 +123,18 @@ if [[ "$DOWNLOAD_ONLY" == "--download-only" ]]; then
   exit 0
 fi
 
-# Verify all version binaries are pre-built.
+# Copy pre-built Go version binaries from Drive FUSE to local SSD so +x always works.
+LOCAL_BIN_DIR="/content/aw-bench-bin"
+mkdir -p "$LOCAL_BIN_DIR"
 for ver in "${VERSIONS[@]}"; do
-  if [[ ! -x "${BIN_DIR}/aw-bench-${ver}" ]]; then
-    echo "error: missing ${BIN_DIR}/aw-bench-${ver}; run scripts/benchmarks/colab/build_versions.sh first." >&2
+  src_bin="${BIN_DIR}/aw-bench-${ver}"
+  dst_bin="${LOCAL_BIN_DIR}/aw-bench-${ver}"
+  if [[ ! -f "$src_bin" ]]; then
+    echo "error: missing ${src_bin}; run scripts/benchmarks/colab/build_versions.sh first." >&2
     exit 1
   fi
+  cp -f "$src_bin" "$dst_bin"
+  chmod +x "$dst_bin"
 done
 
 ensure_llama_server() {
@@ -205,7 +211,7 @@ def extract_archive(archive_path: Path, dest: Path):
             zf.extractall(dest)
     else:
         with tarfile.open(archive_path, "r:*") as tf:
-            tf.extractall(dest)
+            tf.extractall(dest, filter="data")
     # Flatten single nested directory if present
     for found in dest.rglob("llama-server"):
         if found.is_file() and found.parent != dest:
@@ -371,7 +377,7 @@ for entry in "${MODELS[@]}"; do
           continue
         fi
         cmd=(
-          "${BIN_DIR}/aw-bench-${ver}"
+          "${LOCAL_BIN_DIR}/aw-bench-${ver}"
           --engine llama-server
           --base-url "$BASE_URL"
           --model "${repo}:${quant}"
@@ -427,12 +433,15 @@ for entry in "${MODELS[@]}"; do
     for i in "${!pending_cmds[@]}"; do
       label="${pending_labels[$i]}"
       cmd_str="${pending_cmds[$i]}"
+      job_log="${LOCAL_MODEL_DIR}/job-$(echo "$label" | tr '|' '_').log"
       (
         echo "  [start] ${label}"
-        if eval "$cmd_str" >/dev/null 2>&1; then
+        if eval "$cmd_str" >"$job_log" 2>&1; then
           echo "  [ok]    ${label}"
+          rm -f "$job_log"
         else
           echo "  [fail]  ${label}" >&2
+          tail -n 20 "$job_log" | sed 's/^/    | /' >&2
           exit 1
         fi
       ) &
@@ -442,6 +451,8 @@ for entry in "${MODELS[@]}"; do
       if (( active >= BENCH_SLOTS )); then
         if ! wait -n; then
           FAILED=$((FAILED + 1))
+          echo "error: stopping early after failure to avoid wasting GPU compute units." >&2
+          break
         fi
         active=$((active - 1))
       fi
@@ -457,6 +468,10 @@ for entry in "${MODELS[@]}"; do
     kill "$SERVER_PID" >/dev/null 2>&1 || true
     wait "$SERVER_PID" >/dev/null 2>&1 || true
     SERVER_PID=""
+    if (( FAILED > 0 )); then
+      echo "error: aborting remaining models after failure (see error log above)." >&2
+      exit 1
+    fi
   done
 
   # Free local SSD space before the next model.

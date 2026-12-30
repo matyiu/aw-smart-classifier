@@ -1,6 +1,16 @@
 # aw-smart-classifier
 
-Fast, standalone Go CLI that scans your ActivityWatch history concurrently using RE2 regexes and uses a self-managed local LLM (`llama-server` / `llama.cpp`, with optional Ollama fallback) to classify uncategorized apps/domains and audit existing rules for false positives and negatives.
+Fast, standalone **Go CLI** (standard library only, zero external dependencies) that scans your ActivityWatch history concurrently with RE2 regexes and uses a self-managed local LLM (`llama-server` / `llama.cpp`, with optional Ollama fallback) to classify uncategorized apps/domains and audit existing rules for false positives and false negatives.
+
+> **Status:** Implementation & 500-item ground-truth benchmark complete — ready for live RTX 3050 (4 GB VRAM) model & flag benchmarking.
+
+## Features
+- **Fast concurrent scanning:** Fetches ActivityWatch window & web buckets concurrently and evaluates all events with Go's RE2 `regexp` engine (zero catastrophic backtracking).
+- **Exact AW precedence:** Honors explicit rule `priority` → deepest subcategory (`len(name)`) → original list order (`ignore_case` supported).
+- **Self-managed runtime (no global install):** Automatically downloads the official `ggml-org/llama.cpp` Linux prebuilt binary (CUDA when `nvidia-smi` is detected, else Vulkan/CPU) into `~/.cache/aw-smart-classifier/bin/`.
+- **Automatic Hugging Face model pulling:** Pass `--model <org/repo>:<quant>` (or `--hf-repo`/`--hf-file` or `--model-path`). Pulls and caches GGUFs via `llama-server -hf` (with `hf download` fallback and `HF_TOKEN` support).
+- **Safe by default:** Dry-run by default; `--apply` always writes a timestamped `aw-classes-backup-*.json` before calling `POST /api/0/settings/classes`.
+- **500-item ground-truth benchmark:** `testdata/benchmark_dataset.json` covers `common` (160), `niche` (120), and `tricky` (220) items across 21 canonical AW categories — including broad-regex false-positive traps (`\bcode\b`, `git`, `mail`, `zoom`, `teams`, `notion`, `docker`, `steam`) and `keep` audits — scored for accuracy, RE2 validity, false-positive rate, and speed (`<= 60s` target).
 
 ## Build & Test
 ```bash
@@ -10,7 +20,7 @@ go build -o aw-smart-classifier .
 
 ## Usage
 ```bash
-# Default dry-run (auto-installs llama-server into ~/.cache/aw-smart-classifier/bin/ and pulls HF GGUF)
+# Default dry-run (auto-installs llama-server and pulls HF GGUF)
 ./aw-smart-classifier --mode uncategorized --min-minutes 5
 
 # Full audit for false positives / false negatives
@@ -27,6 +37,41 @@ go build -o aw-smart-classifier .
 
 # Compare saved benchmark runs side by side
 ./aw-smart-classifier --compare .cache/eval-qwen35-2b.json,.cache/eval-qwen35-4b.json
+```
+
+## Key Flags
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--aw-url` | `http://localhost:5600` | ActivityWatch server URL |
+| `--mode` | `uncategorized` | `uncategorized` or `full` audit |
+| `--min-minutes` | `5` | Minimum total minutes per item sent to the LLM |
+| `--batch-size` | `12` | Items per structured JSON-schema batch |
+| `--engine` | `llama-server` | `llama-server` or `ollama` |
+| `--model` | `unsloth/Qwen3.5-2B-GGUF:Q4_K_M` | Hugging Face `repo:quant` or Ollama model tag |
+| `--ctx` | `2048` | Context window size |
+| `--ngl` | `99` | GPU layers to offload |
+| `--flash-attn` | `on` | Flash attention (`on`/`off`/`auto`) |
+| `--cache-type` | `q4_0` | KV cache quantization (`q4_0`, `q8_0`, `f16`) |
+| `--hf-token` | `$HF_TOKEN` | Hugging Face token for gated repos |
+| `--no-auto-install` | `false` | Disable automatic `llama-server` binary install |
+| `--apply` | `false` | Write backup & POST updated classes to AW |
+| `--eval` | `false` | Run benchmark dataset instead of ActivityWatch |
+| `--eval-dataset` | `testdata/benchmark_dataset.json` | Path to benchmark dataset |
+| `--eval-out` | `""` | Save benchmark JSON report |
+| `--compare` | `""` | Comma-separated eval JSON reports to compare |
+| `--json` | `false` | Machine-readable JSON output |
+
+## Project Layout
+```text
+aw-smart-classifier/
+├── main.go                          # CLI flags, signal handling, dry-run/apply/eval/compare
+├── types.go                         # Shared structs and Engine interface
+├── aw.go / aw_test.go               # Concurrent AW HTTP client, backup & POST classes
+├── classify.go / classify_test.go   # RE2 matcher (AW precedence), dedup & aggregation
+├── engine.go / engine_test.go       # llama-server auto-install/HF pull/lifecycle & Ollama fallback
+├── prompt.go / prompt_test.go       # JSON schema prompts, batching, regex validation & merge
+├── eval.go / eval_test.go           # Ground-truth scorer, Markdown & comparison tables
+└── testdata/benchmark_dataset.json  # 500-item gold dataset (common / niche / tricky)
 ```
 
 See [PLAN.md](./PLAN.md) and [AGENTS.md](./AGENTS.md) for architecture and contributor guidelines.

@@ -212,7 +212,13 @@ func EnsureLlamaServer(ctx context.Context, cfg EngineConfig) (string, error) {
 		hasCUDA = true
 	}
 
-	client := &http.Client{Timeout: 5 * time.Minute}
+	client := &http.Client{
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			ResponseHeaderTimeout: 30 * time.Second,
+			IdleConnTimeout:       90 * time.Second,
+		},
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, llamaReleaseURL, nil)
 	if err != nil {
 		return "", err
@@ -280,12 +286,25 @@ func EnsureLlamaServer(ctx context.Context, cfg EngineConfig) (string, error) {
 }
 
 func downloadAndExtractAsset(ctx context.Context, client *http.Client, asset GHAsset, destDir string) error {
-	fmt.Fprintf(os.Stderr, "downloading %s...\n", asset.Name)
+	doneMarker := filepath.Join(destDir, "."+asset.Name+".done")
+	if _, err := os.Stat(doneMarker); err == nil {
+		return nil
+	}
+
+	partPath := filepath.Join(destDir, asset.Name+".part")
+	var offset int64
+	if info, err := os.Stat(partPath); err == nil && info.Size() > 0 {
+		offset = info.Size()
+	}
+
 	dlReq, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.BrowserDownloadURL, nil)
 	if err != nil {
 		return err
 	}
 	dlReq.Header.Set("User-Agent", "aw-smart-classifier")
+	if offset > 0 {
+		dlReq.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+	}
 
 	dlResp, err := client.Do(dlReq)
 	if err != nil {
@@ -293,35 +312,146 @@ func downloadAndExtractAsset(ctx context.Context, client *http.Client, asset GHA
 	}
 	defer dlResp.Body.Close()
 
-	if dlResp.StatusCode != http.StatusOK {
+	flags := os.O_CREATE | os.O_WRONLY
+	total := dlResp.ContentLength
+	if dlResp.StatusCode == http.StatusPartialContent && offset > 0 {
+		flags |= os.O_APPEND
+		if total > 0 {
+			total += offset
+		}
+		fmt.Fprintf(os.Stderr, "resuming %s from %.1f MiB...\n", asset.Name, float64(offset)/(1024*1024))
+	} else if dlResp.StatusCode == http.StatusOK {
+		offset = 0
+		flags |= os.O_TRUNC
+		fmt.Fprintf(os.Stderr, "downloading %s...\n", asset.Name)
+	} else if dlResp.StatusCode == http.StatusRequestedRangeNotSatisfiable && offset > 0 {
+		total = offset
+		fmt.Fprintf(os.Stderr, "using completed archive %s (%.1f MiB)\n", asset.Name, float64(offset)/(1024*1024))
+	} else {
 		return fmt.Errorf("download %s returned HTTP %d", asset.Name, dlResp.StatusCode)
 	}
 
-	tmpFile, err := os.CreateTemp("", "llama-server-*"+filepath.Ext(asset.Name))
-	if err != nil {
-		return err
-	}
-	tmpPath := tmpFile.Name()
-	defer os.Remove(tmpPath)
-
-	if _, err := io.Copy(tmpFile, dlResp.Body); err != nil {
-		tmpFile.Close()
-		return fmt.Errorf("save archive %s: %w", asset.Name, err)
-	}
-	if err := tmpFile.Close(); err != nil {
-		return err
+	if dlResp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
+		outFile, err := os.OpenFile(partPath, flags, 0o644)
+		if err != nil {
+			return err
+		}
+		if err := copyWithProgress(outFile, dlResp.Body, offset, total, asset.Name); err != nil {
+			outFile.Close()
+			return fmt.Errorf("save archive %s: %w", asset.Name, err)
+		}
+		if err := outFile.Close(); err != nil {
+			return err
+		}
 	}
 
 	lower := strings.ToLower(asset.Name)
 	if strings.HasSuffix(lower, ".zip") {
-		err = extractZip(tmpPath, destDir)
+		err = extractZip(partPath, destDir)
 	} else {
-		err = extractTarGz(tmpPath, destDir)
+		err = extractTarGz(partPath, destDir)
 	}
 	if err != nil {
 		return fmt.Errorf("extract %s: %w", asset.Name, err)
 	}
+	_ = os.Remove(partPath)
+	_ = os.WriteFile(doneMarker, []byte("ok\n"), 0o644)
 	return nil
+}
+
+func copyWithProgress(dst io.Writer, src io.Reader, startBytes, totalBytes int64, label string) error {
+	buf := make([]byte, 256*1024)
+	start := time.Now()
+	lastPrint := start
+	lastBytes := startBytes
+	done := startBytes
+	minRate := 0.0
+
+	for {
+		n, rerr := src.Read(buf)
+		if n > 0 {
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				return werr
+			}
+			done += int64(n)
+			now := time.Now()
+			if now.Sub(lastPrint) >= 500*time.Millisecond {
+				dt := now.Sub(lastPrint).Seconds()
+				cur := float64(done-lastBytes) / dt
+				elapsed := now.Sub(start).Seconds()
+				avg := float64(done-startBytes) / elapsed
+				if cur > 0 && (minRate == 0 || cur < minRate) && elapsed >= 2.0 {
+					minRate = cur
+				}
+				fmt.Fprintf(os.Stderr, "\r%s", formatProgressLine(label, done, totalBytes, elapsed, avg, cur, minRate))
+				lastPrint = now
+				lastBytes = done
+			}
+		}
+		if rerr == io.EOF {
+			elapsed := time.Since(start).Seconds()
+			if elapsed <= 0 {
+				elapsed = 0.001
+			}
+			avg := float64(done-startBytes) / elapsed
+			fmt.Fprintf(os.Stderr, "\r%s\n", formatProgressLine(label, done, totalBytes, elapsed, avg, avg, minRate))
+			return nil
+		}
+		if rerr != nil {
+			fmt.Fprintln(os.Stderr)
+			return rerr
+		}
+	}
+}
+
+func formatProgressLine(label string, done, total int64, elapsed, avg, cur, minRate float64) string {
+	const mib = 1024 * 1024
+	const width = 20
+	doneMiB := float64(done) / mib
+	avgMiB := avg / mib
+	curMiB := cur / mib
+	minMiB := minRate / mib
+	if minRate <= 0 {
+		minMiB = avgMiB
+	}
+	if total <= 0 {
+		return fmt.Sprintf("%s %.1f MiB | el %s | avg %.2f cur %.2f MiB/s",
+			label, doneMiB, fmtDur(elapsed), avgMiB, curMiB)
+	}
+	pct := float64(done) / float64(total)
+	if pct > 1 {
+		pct = 1
+	}
+	filled := int(pct * width)
+	bar := strings.Repeat("=", filled) + strings.Repeat(" ", width-filled)
+	rem := float64(total - done)
+	if rem < 0 {
+		rem = 0
+	}
+	etaAvg := 0.0
+	if avg > 0 {
+		etaAvg = rem / avg
+	}
+	etaWorst := etaAvg
+	if minRate > 0 {
+		etaWorst = rem / minRate
+	}
+	return fmt.Sprintf("[%s] %5.1f%% %.1f/%.1f MiB | el %s | avg %.2f cur %.2f min %.2f MiB/s | eta %s (worst %s)",
+		bar, pct*100, doneMiB, float64(total)/mib, fmtDur(elapsed), avgMiB, curMiB, minMiB, fmtDur(etaAvg), fmtDur(etaWorst))
+}
+
+func fmtDur(secs float64) string {
+	d := int(secs + 0.5)
+	if d < 0 {
+		d = 0
+	}
+	if d >= 3600 {
+		return fmt.Sprintf("%dh%02dm", d/3600, (d%3600)/60)
+	}
+	if d >= 60 {
+		return fmt.Sprintf("%dm%02ds", d/60, d%60)
+	}
+	return fmt.Sprintf("%ds", d)
 }
 
 func shouldExtractEntry(base string) bool {

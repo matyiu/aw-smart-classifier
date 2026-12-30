@@ -74,4 +74,8 @@ aw-smart-classifier/
 └── testdata/benchmark_dataset.json  # 500-item gold dataset (common / niche / tricky)
 ```
 
+## Roadmap / TODO
+- [x] Add terminal progress bars (percentage, elapsed, avg/cur/min MiB/s, avg & worst-case ETA) and resumable downloads (no 5-min abort) for `llama-server` / `cudart` archives.
+- [ ] Show/forward download progress metrics for Hugging Face GGUF model pulls (when `llama-server -hf` runs).
+
 See [PLAN.md](./PLAN.md) and [AGENTS.md](./AGENTS.md) for architecture and contributor guidelines.

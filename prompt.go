@@ -1,0 +1,279 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+const defaultBatchSize = 12
+
+var proposalSchema = json.RawMessage(`{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["proposals"],
+  "properties": {
+    "proposals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "action", "category", "regex", "reason", "issue"],
+        "properties": {
+          "key": { "type": "string" },
+          "action": { "type": "string", "enum": ["assign", "new_category", "reclassify", "keep"] },
+          "category": { "type": "array", "items": { "type": "string" } },
+          "regex": { "type": "string" },
+          "reason": { "type": "string" },
+          "issue": { "type": "string", "enum": ["", "false_positive", "false_negative"] }
+        }
+      }
+    }
+  }
+}`)
+
+var rejectedExactPatterns = map[string]string{
+	".*":    "overly broad wildcard pattern",
+	".+":    "overly broad wildcard pattern",
+	"com":   "bare TLD is too broad",
+	"org":   "bare TLD is too broad",
+	"net":   "bare TLD is too broad",
+	"io":    "bare TLD is too broad",
+	"app":   "bare TLD/generic term is too broad",
+	"code":  "generic single-word pattern causes false positives",
+	"mail":  "generic single-word pattern causes false positives",
+	"git":   "generic single-word pattern causes false positives",
+	"web":   "generic single-word pattern causes false positives",
+	"video": "generic single-word pattern causes false positives",
+	"home":  "generic single-word pattern causes false positives",
+	"docs":  "generic single-word pattern causes false positives",
+	"chat":  "generic single-word pattern causes false positives",
+}
+
+func ProposalResponseSchema() json.RawMessage {
+	out := make(json.RawMessage, len(proposalSchema))
+	copy(out, proposalSchema)
+	return out
+}
+
+func BuildPrompts(mode string, categories [][]string, batch []ItemSummary) (systemPrompt, userPrompt string) {
+	var catLines []string
+	for _, cat := range categories {
+		if len(cat) == 0 {
+			continue
+		}
+		catLines = append(catLines, "- "+strings.Join(cat, " > "))
+	}
+
+	var sys strings.Builder
+	sys.WriteString("Classify ActivityWatch items into categories using strict JSON.\n")
+	sys.WriteString("Rules:\n")
+	sys.WriteString("- Return valid RE2 regexes.\n")
+	sys.WriteString("- Escape dots in domains (e.g. github\\.com).\n")
+	sys.WriteString("- Prefer tight, non-greedy patterns.\n")
+	sys.WriteString("- Never emit .*, .+, bare TLDs, or generic single words like mail or code that cause false positives.\n")
+
+	if mode == "full" {
+		sys.WriteString("Mode: full audit. Review each item's current category and matched_regex. ")
+		sys.WriteString("Return action=\"keep\" with issue=\"\" if accurate, or action=\"reclassify\" with issue=\"false_positive\" or \"false_negative\".\n")
+	} else {
+		sys.WriteString("Mode: uncategorized. Return action=\"assign\" for an existing category or action=\"new_category\" with a concise hierarchy (issue=\"\").\n")
+	}
+
+	if len(catLines) > 0 {
+		sys.WriteString("Categories:\n")
+		sys.WriteString(strings.Join(catLines, "\n"))
+		sys.WriteString("\n")
+	}
+
+	data, _ := json.Marshal(batch)
+	userPrompt = "Items:\n" + string(data)
+	return sys.String(), userPrompt
+}
+
+type proposalEnvelope struct {
+	Proposals []Proposal `json:"proposals"`
+}
+
+func stripLLMWrapper(raw string) string {
+	s := strings.TrimSpace(raw)
+	for {
+		start := strings.Index(s, "<think>")
+		if start == -1 {
+			break
+		}
+		end := strings.Index(s[start:], "</think>")
+		if end == -1 {
+			break
+		}
+		s = strings.TrimSpace(s[:start] + s[start+end+len("</think>"):])
+	}
+	if strings.HasPrefix(s, "```") {
+		if nl := strings.IndexByte(s, '\n'); nl != -1 {
+			s = s[nl+1:]
+		}
+		if fence := strings.LastIndex(s, "```"); fence != -1 {
+			s = s[:fence]
+		}
+		s = strings.TrimSpace(s)
+	}
+	return s
+}
+
+func RunBatches(ctx context.Context, eng Engine, mode string, categories [][]string, items []ItemSummary, batchSize int) ([]Proposal, int, error) {
+	if len(items) == 0 {
+		return nil, 0, nil
+	}
+	if batchSize <= 0 {
+		batchSize = defaultBatchSize
+	}
+
+	schema := ProposalResponseSchema()
+	var all []Proposal
+	batches := 0
+
+	for i := 0; i < len(items); i += batchSize {
+		end := i + batchSize
+		if end > len(items) {
+			end = len(items)
+		}
+		batches++
+
+		sysPrompt, userPrompt := BuildPrompts(mode, categories, items[i:end])
+		raw, err := eng.CompleteJSON(ctx, sysPrompt, userPrompt, schema)
+		if err != nil {
+			return all, batches, fmt.Errorf("batch %d: %w", batches, err)
+		}
+
+		var env proposalEnvelope
+		cleaned := stripLLMWrapper(raw)
+		if err := json.Unmarshal([]byte(cleaned), &env); err != nil {
+			return all, batches, fmt.Errorf("batch %d decode JSON: %w", batches, err)
+		}
+		all = append(all, env.Proposals...)
+	}
+
+	return all, batches, nil
+}
+
+func normalizePatternForCheck(pattern string) string {
+	s := strings.ToLower(strings.TrimSpace(pattern))
+	// Strip inline flags, anchors, and word boundaries so wrapped traps like \bmail\b are caught.
+	for strings.HasPrefix(s, "(?i)") {
+		s = strings.TrimPrefix(s, "(?i)")
+	}
+	s = strings.TrimPrefix(s, "^")
+	s = strings.TrimSuffix(s, "$")
+	s = strings.TrimPrefix(s, `\b`)
+	s = strings.TrimSuffix(s, `\b`)
+	s = strings.TrimPrefix(s, `\.`)
+	s = strings.TrimSuffix(s, `\.`)
+	return strings.TrimSpace(s)
+}
+
+func ValidateProposals(proposals []Proposal) ([]Proposal, []RejectedProposal) {
+	var valid []Proposal
+	var rejected []RejectedProposal
+
+	for _, p := range proposals {
+		if p.Action == "keep" {
+			valid = append(valid, p)
+			continue
+		}
+		if len(p.Category) == 0 {
+			rejected = append(rejected, RejectedProposal{Proposal: p, Reason: "empty category"})
+			continue
+		}
+		pattern := strings.TrimSpace(p.Regex)
+		if pattern == "" {
+			rejected = append(rejected, RejectedProposal{Proposal: p, Reason: "empty regex"})
+			continue
+		}
+		if _, err := regexp.Compile(pattern); err != nil {
+			rejected = append(rejected, RejectedProposal{Proposal: p, Reason: "invalid RE2 regex: " + err.Error()})
+			continue
+		}
+		if len(pattern) < 3 {
+			rejected = append(rejected, RejectedProposal{Proposal: p, Reason: "regex shorter than 3 characters"})
+			continue
+		}
+		norm := normalizePatternForCheck(pattern)
+		if reason, bad := rejectedExactPatterns[pattern]; bad {
+			rejected = append(rejected, RejectedProposal{Proposal: p, Reason: reason})
+			continue
+		}
+		if reason, bad := rejectedExactPatterns[norm]; bad {
+			rejected = append(rejected, RejectedProposal{Proposal: p, Reason: reason})
+			continue
+		}
+		valid = append(valid, p)
+	}
+
+	return valid, rejected
+}
+
+func categoryKey(name []string) string {
+	return strings.ToLower(strings.Join(name, " > "))
+}
+
+func containsRegexBranch(existing, candidate string) bool {
+	for _, part := range strings.Split(existing, "|") {
+		if part == candidate {
+			return true
+		}
+	}
+	return false
+}
+
+func MergeClasses(existing []AwClass, proposals []Proposal) []AwClass {
+	merged := make([]AwClass, len(existing))
+	index := make(map[string]int, len(existing))
+	for i, c := range existing {
+		cp := c
+		cp.Name = append([]string(nil), c.Name...)
+		merged[i] = cp
+		index[categoryKey(cp.Name)] = i
+	}
+
+	for _, p := range proposals {
+		if p.Action == "keep" {
+			continue
+		}
+		if len(p.Category) == 0 {
+			continue
+		}
+		pattern := strings.TrimSpace(p.Regex)
+		if pattern == "" {
+			continue
+		}
+		if _, err := regexp.Compile(pattern); err != nil {
+			continue
+		}
+
+		key := categoryKey(p.Category)
+		if idx, ok := index[key]; ok {
+			cur := merged[idx].Rule.Regex
+			if cur == "" {
+				merged[idx].Rule.Regex = pattern
+			} else if !containsRegexBranch(cur, pattern) {
+				merged[idx].Rule.Regex = cur + "|" + pattern
+			}
+			continue
+		}
+
+		nameCopy := append([]string(nil), p.Category...)
+		merged = append(merged, AwClass{
+			Name: nameCopy,
+			Rule: AwRule{
+				Type:       "regex",
+				Regex:      pattern,
+				IgnoreCase: true,
+			},
+		})
+		index[key] = len(merged) - 1
+	}
+
+	return merged
+}

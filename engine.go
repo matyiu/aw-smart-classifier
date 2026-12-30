@@ -562,6 +562,7 @@ func BuildLlamaArgs(cfg EngineConfig, port int) []string {
 		args = append(args, "-hf", cfg.Model)
 	}
 	args = append(args,
+		"--no-mmproj",
 		"-c", strconv.Itoa(cfg.CtxSize),
 		"-ngl", strconv.Itoa(cfg.GPULayers),
 		"-fa", cfg.FlashAttn,

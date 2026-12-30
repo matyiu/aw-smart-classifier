@@ -29,6 +29,7 @@ func TestBuildLlamaArgs(t *testing.T) {
 			port: 8081,
 			want: []string{
 				"-m", "/models/qwen.gguf",
+				"--no-mmproj",
 				"-c", "4096",
 				"-ngl", "40",
 				"-fa", "off",
@@ -49,6 +50,7 @@ func TestBuildLlamaArgs(t *testing.T) {
 			want: []string{
 				"--hf-repo", "unsloth/Qwen3.5-2B-GGUF",
 				"--hf-file", "Qwen3.5-2B-Q4_K_M.gguf",
+				"--no-mmproj",
 				"-c", "2048",
 				"-ngl", "99",
 				"-fa", "on",
@@ -64,6 +66,7 @@ func TestBuildLlamaArgs(t *testing.T) {
 			port: 8083,
 			want: []string{
 				"-hf", defaultLlamaModel,
+				"--no-mmproj",
 				"-c", "2048",
 				"-ngl", "99",
 				"-fa", "on",

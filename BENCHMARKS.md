@@ -32,12 +32,18 @@ All runs use the 500-item synthetic dataset (`testdata/benchmark_dataset.json`) 
 > **Single-run numbers (`n = 1`):** Each row is one local run. Use the [Colab 5× runner](./scripts/benchmarks/colab/README.md) for median ± IQR before publishing close comparisons.
 
 ## Winner
-**Hybrid: `T-Decision-1-2B-SystemOne` (`Q4_K_M`, `/v1/systemone`) → `Qwen3.5-4B` (`Q5_K_M`, `f16`, `--explain before`)**
 
-- **Peak Accuracy (`conf >= 0.90, margin >= 0.90`):** **90.0% Accept** · **94.4% Top-Level** · **79.0% Exact** · `1.4%` FP · `0.0%` Missing · `~717s` (**1.12× faster** than pure 4B)
-- **Best Balanced (`conf >= 0.70, margin >= 0.70`):** **89.6% Accept** *(zero loss!)* · **94.4% Top-Level** · **79.0% Exact** · `37.4%` Tier-1 coverage · `~532s` (**1.51× faster**)
-- **Ultra-Fast Standalone (Tier 1 only):** **81.2% Accept** · **88.0% Top-Level** · **70.0% Exact** in **`28.7s`** (**28× faster**, ~2.5s daily!)
-- **Pure Tier 2 Winner (`main` default):** `unsloth/Qwen3.5-4B-GGUF:Q5_K_M` + `f16` + `--explain before` (**89.6% Accept** · **94.4% Top-Level** · **79.0% Exact** · `803.7s`)
+### Hybrid Winner *(Live Sequential Tier 1 → Tier 2)*
+**`T-Decision-1-2B-SystemOne` (`Q4_K_M`, `/v1/systemone`, `0.70/0.70`) → `Qwen3.5-4B` (`Q5_K_M`, `f16`, `--explain before`)**
+- **Best Precision + Velocity:** **86.8% Accept** · **94.0% Top-Level** · **76.8% Exact** · **95.0% Action** *(record!)* · `1.4%` FP · `0.0%` Missing · **`578.4s`** (**1.39× faster** than pure 4B; Tier 1 unloaded cleanly in `34.9s`, Tier 2 ran `313` items in `543.5s`)
+- **Stricter Hybrid (`0.90/0.90`):** **87.8% Accept** · **95.0% Top-Level** *(record!)* · **78.8% Exact** · `91.0%` Action · `745.7s` (**1.08× faster**; `72` T1 / `428` T2)
+- **Ultra-Fast Standalone (Tier 1 only):** **81.2% Accept** · **88.0% Top-Level** · **70.0% Exact** in **`28.7s`** (**28× faster**, ~2–3s daily!)
+
+### Non-Hybrid Winner *(Single Model)*
+**`unsloth/Qwen3.5-4B-GGUF:Q5_K_M` · `--batch-size 12 --ctx 4096 --cache-type f16 --explain before`**
+- **Accuracy:** **89.6% Accept** *(highest live Accept!)* · **94.4% Top-Level** · **79.0% Exact** · **91.2% Action** · `1.4%` FP · `0.0%` Missing · **100.0% valid RE2**
+- **Speed:** `803.7s` for 500 items (**~48–80s** for a 30–50 item daily run)
+- **Fast balanced single model:** `Q4_K_M` + `f16` + `--explain before` (**86.0% Accept** · `92.2%` Top-Level · `76.4%` Exact · `521.0s`)
 
 ---
 
@@ -46,10 +52,11 @@ Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `500 / 500` closed-se
 
 | Model | Mode | Exact | Accept | Top-Level | Action | Regex | FP | Missing | Elapsed | Items/s | `<= 60s` |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| **`T-Decision-1-2B` → `Qwen3.5-4B`** *(0.90/0.90)* | **Live Hybrid** (`72` T1 / `428` T2) | 78.8% | 87.8% | **95.0%** | 91.0% | 100.0% | 1.4% | **0.0%** | 745.7s | 0.67 | no |
 | **`T-Decision-1-2B` → `Qwen3.5-4B`** *(0.70/0.70)* | **Live Hybrid** (`187` T1 / `313` T2) | 76.8% | 86.8% | 94.0% | **95.0%** | 100.0% | 1.4% | **0.0%** | **578.4s** | 0.86 | no |
-| `T-Decision-1-2B` → `Qwen3.5-4B` *(0.90/0.90 sim.)* | Offline sim (`14.4%` T1) | **79.0%** | **90.0%** | **94.4%** | — | 100.0% | 1.4% | 0.0% | ~717s | 0.70 | no |
+| `T-Decision-1-2B` → `Qwen3.5-4B` *(0.90/0.90 sim.)* | Offline sim (`14.4%` T1) | 79.0% | 90.0% | 94.4% | — | 100.0% | 1.4% | 0.0% | ~717s | 0.70 | no |
 | `T-Decision-1-2B` → `Qwen3.5-4B` *(0.70/0.70 sim.)* | Offline sim (`37.4%` T1) | 79.0% | 89.6% | 94.4% | — | 100.0% | 1.4% | 0.0% | ~532s | 0.94 | no |
-| `Qwen3.5-4B` *(Exp. 1 winner ref.)* | `Q5_K_M`, `f16`, `--explain before` | **79.0%** | **89.6%** | **94.4%** | 91.2% | 100.0% | 1.4% | 0.0% | 803.7s | 0.62 | no |
+| **`Qwen3.5-4B` *(Non-Hybrid Winner)*** | `Q5_K_M`, `f16`, `--explain before` | **79.0%** | **89.6%** | 94.4% | 91.2% | 100.0% | 1.4% | **0.0%** | 803.7s | 0.62 | no |
 | **`T-Decision-1-2B-SystemOne`** *(pure T1)* | `Q4_K_M`, `/v1/systemone` | 70.0% | **81.2%** | **88.0%** | 86.8% | **100.0%** | 1.4% | **0.0%** | **28.7s** | **17.43** | **yes** |
 | `Qwen3.5-0.8B-ft-decision-8k` *(pure T1)* | `Q8_0`, `/v1/systemone` | 52.2% | 62.0% | 76.0% | 79.6% | **100.0%** | 1.4% | **0.0%** | 43.3s | 11.55 | **yes** |
 | `Nexus-TinyDecision-L-1.7B` | `Q8_0` | — | — | — | — | — | — | — | — | — | HTTP 501 (not decision format) |

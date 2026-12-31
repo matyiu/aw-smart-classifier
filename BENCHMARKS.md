@@ -50,7 +50,7 @@ Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `--batch-size 12 --ct
 | `Gemma 4 E4B` | `Q4_K_M` | `q4_0` | `20` *(spill)* | `none` | 69.0% | 80.0% | 86.4% | 85.6% | 1.4% | **0.0%** | 2609.9s | Done (best Western `none`) |
 | `Qwen3.5-9B` | `UD-IQ2_M` | `q4_0` | `99` | `none` | 64.6% | 74.4% | 85.6% | 90.4% | 1.4% | **0.0%** | 662.9s | Done |
 | `LFM2.5-1.2B-Thinking` | `Q4_K_M` | `f16` | `99` | `none` | 12.4% | 16.4% | 35.8% | 73.6% | **1.0%** | 7.4% | **142.4s** | Done (weak knowledge) |
-| `Gemma 4 E4B` | `Q4_K_M` | `q4_0` | `20` *(spill)* | `before` | — | — | — | — | — | — | — | Running |
+| `Gemma 4 E4B` | `Q4_K_M` | `q4_0` | `20` *(spill)* | `before` | — | — | — | — | — | — | — | Running (`full` pass, ~15m left) |
 
 ---
 

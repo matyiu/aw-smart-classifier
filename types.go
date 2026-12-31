@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -12,10 +14,41 @@ type AwRule struct {
 	IgnoreCase bool   `json:"ignore_case,omitempty"`
 }
 
+// FlexInt accepts either a JSON integer or numeric string (AW UI can save data.score as a string).
+type FlexInt int
+
+func (fi *FlexInt) UnmarshalJSON(data []byte) error {
+	s := strings.TrimSpace(string(data))
+	if s == "" || s == "null" {
+		*fi = 0
+		return nil
+	}
+	var n int
+	if err := json.Unmarshal(data, &n); err == nil {
+		*fi = FlexInt(n)
+		return nil
+	}
+	var str string
+	if err := json.Unmarshal(data, &str); err != nil {
+		return err
+	}
+	str = strings.TrimSpace(str)
+	if str == "" {
+		*fi = 0
+		return nil
+	}
+	parsed, err := strconv.Atoi(str)
+	if err != nil {
+		return err
+	}
+	*fi = FlexInt(parsed)
+	return nil
+}
+
 type AwClassData struct {
-	Color    string `json:"color,omitempty"`
-	Score    int    `json:"score,omitempty"`
-	Priority int    `json:"priority,omitempty"`
+	Color    string  `json:"color,omitempty"`
+	Score    FlexInt `json:"score,omitempty"`
+	Priority int     `json:"priority,omitempty"`
 }
 
 type AwClass struct {

@@ -7,6 +7,7 @@ All runs use the 500-item synthetic dataset (`testdata/benchmark_dataset.json`) 
 ## Table of Contents
 - [What the Metrics Mean](#what-the-metrics-mean)
 - [Winner](#winner)
+- [v7 — Phase B Challenger Sweep](#v7--phase-b-challenger-sweep)
 - [v6 — `Qwen3.5-4B` Quant × KV Cache × Reasoning-Off](#v6--qwen35-4b-quant--kv-cache--reasoning-off)
 - [Progression (`Qwen3.5-4B`, `b12 q4_0`)](#progression-qwen35-4b-b12-q4_0)
 - [v5 — `--explain` A/B Test (`before` vs `after` vs `none`)](#v5----explain-ab-test-before-vs-after-vs-none)
@@ -35,6 +36,27 @@ All runs use the 500-item synthetic dataset (`testdata/benchmark_dataset.json`) 
 - **Speed:** `803.7s` for 500 items (**~48–80s** for a 30–50 item daily run)
 - **Fast balanced alternative:** `Q4_K_M` + `--cache-type f16 --explain before` gets **86.0% Accept / 92.2% Top-Level / 76.4% Exact** in `521.0s` (**~31–52s** daily)
 - **Fastest alternative:** `Q4_K_M` + `--cache-type q4_0 --explain none` gets **82.4% Accept** / **89.4% Top-Level** in `338.5s` (**~20–34s** daily)
+
+---
+
+## v7 — Phase B Challenger Sweep
+Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `--batch-size 12 --ctx 4096 --fa on --no-mmproj -np 1`. `Dory 2.0 4B` skipped (`b13812` lacks `dory2.num_loops`). Tier 2 models ran Pass 1 (`--explain none`) only because none reached `Accept >= 70%`.
+
+| Model | Quant | KV Cache | Explain | Exact | Accept | Top-Level | Action | FP | Missing | Elapsed |
+|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **`Qwen3.5-4B` *(v6 winner ref.)*** | **`Q5_K_M`** | **`f16`** | **`before`** | **79.0%** | **89.6%** | **94.4%** | **91.2%** | 1.4% | **0.0%** | 803.7s |
+| `Qwen3-4B-Instruct-2507` | `Q4_K_M` | `q8_0` | `before` | 65.8% | 77.6% | 87.6% | 91.4% | 1.4% | 0.0% | 689.1s |
+| `Qwen3-4B-Instruct-2507` | `Q4_K_M` | `q8_0` | `none` | 62.4% | 73.2% | 83.0% | 90.8% | 1.4% | 0.0% | 440.0s |
+| `Ministral-3-3B-Instruct-2512` | `Q6_K` | `f16` | `before` | 58.2% | 70.4% | 82.4% | 87.2% | 1.4% | 0.0% | 658.5s |
+| `Ministral-3-3B-Instruct-2512` | `Q6_K` | `f16` | `none` | 56.4% | 68.6% | 80.4% | 79.4% | 1.4% | 0.0% | 454.5s |
+| `Gemma 4 E2B` | `Q4_K_M` | `q8_0` | `none` | 55.8% | 65.6% | 76.8% | 43.6% | 1.4% | 0.8% | 411.4s |
+| `NVIDIA-Nemotron-3-Nano-4B` | `Q4_K_M` | `f16` | `before` | 47.2% | 57.8% | 74.8% | 86.6% | 1.4% | 0.0% | 573.3s |
+| `Gemma 3 4B IT` QAT | `Q4_K_M` | `q8_0` | `none` | 41.0% | 49.2% | 65.8% | 66.2% | **1.0%** | 10.8% | 647.1s |
+| `NVIDIA-Nemotron-3-Nano-4B` | `Q4_K_M` | `f16` | `none` | 38.4% | 48.8% | 69.6% | 86.4% | 1.4% | 0.0% | 418.3s |
+| `SmolLM3-3B` | `Q4_K_M` | `f16` | `none` | 26.0% | 34.6% | 56.8% | 83.6% | 1.4% | 0.0% | 315.2s |
+| `LFM2-2.6B` | `Q4_K_M` | `f16` | `none` | 24.8% | 31.8% | 47.6% | 80.2% | 1.4% | 2.4% | **286.4s** |
+
+**Takeaway:** `Qwen3.5-4B` (`Q5_K_M`, `f16`, `--explain before`) leads the closest challenger (`Qwen3-4B-Instruct-2507`) by **+12.0% Accept** and the strongest Western open-weight model (`Ministral-3-3B-Instruct-2512 Q6_K`) by **+19.2% Accept**. `--explain before` consistently helped every Tier 1 challenger (`+1.8%` to `+9.0%` Accept).
 
 ---
 

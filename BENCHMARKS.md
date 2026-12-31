@@ -45,10 +45,12 @@ Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `--batch-size 12 --ct
 
 | Model | Quant | KV Cache | GPU Layers (`-ngl`) | Explain | Exact | Accept | Top-Level | Action | FP | Missing | Elapsed | Status |
 |---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|
-| **`Qwen3.5-4B` *(v6 winner ref.)*** | **`Q5_K_M`** | **`f16`** | `99` | **`before`** | **79.0%** | **89.6%** | **94.4%** | **91.2%** | 1.4% | **0.0%** | 803.7s | Reference |
-| `LFM2.5-1.2B-Thinking` | `Q4_K_M` | `f16` | `99` | `none` | — | — | — | — | — | — | — | Running |
-| `Qwen3.5-9B` | `UD-IQ2_M` | `q4_0` | `99` *(or `28` spill)* | `none` | — | — | — | — | — | — | — | Queued |
-| `Gemma 4 E4B` | `Q4_K_M` | `q4_0` | `20` *(partial spill)* | `none` | — | — | — | — | — | — | — | Queued |
+| **`Qwen3.5-4B` *(v6 winner ref.)*** | **`Q5_K_M`** | **`f16`** | `99` | **`before`** | **79.0%** | **89.6%** | **94.4%** | 91.2% | 1.4% | **0.0%** | 803.7s | Reference |
+| `Qwen3.5-9B` | `UD-IQ2_M` | `q4_0` | `99` | `before` | 71.4% | 81.6% | 88.4% | **93.2%** | 1.4% | **0.0%** | 836.1s | Done (#2 overall; highest Action) |
+| `Gemma 4 E4B` | `Q4_K_M` | `q4_0` | `20` *(spill)* | `none` | 69.0% | 80.0% | 86.4% | 85.6% | 1.4% | **0.0%** | 2609.9s | Done (best Western `none`) |
+| `Qwen3.5-9B` | `UD-IQ2_M` | `q4_0` | `99` | `none` | 64.6% | 74.4% | 85.6% | 90.4% | 1.4% | **0.0%** | 662.9s | Done |
+| `LFM2.5-1.2B-Thinking` | `Q4_K_M` | `f16` | `99` | `none` | 12.4% | 16.4% | 35.8% | 73.6% | **1.0%** | 7.4% | **142.4s** | Done (weak knowledge) |
+| `Gemma 4 E4B` | `Q4_K_M` | `q4_0` | `20` *(spill)* | `before` | — | — | — | — | — | — | — | Running |
 
 ---
 

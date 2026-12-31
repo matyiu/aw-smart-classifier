@@ -4,6 +4,15 @@ All runs use the 500-item synthetic dataset (`testdata/benchmark_dataset.json`) 
 
 **Targets:** `Accept >= 90%` · `FP <= 1%` · `Missing ~0%` · daily run (30–50 items) `<= 60s`.
 
+## Table of Contents
+- [What the Metrics Mean](#what-the-metrics-mean)
+- [Winner](#winner)
+- [v6 — `Qwen3.5-4B` Quant × KV Cache × Reasoning-Off *(in progress)*](#v6--qwen35-4b-quant--kv-cache--reasoning-off-in-progress)
+- [Progression (`Qwen3.5-4B`, `b12 q4_0`)](#progression-qwen35-4b-b12-q4_0)
+- [v5 — `--explain` A/B Test (`before` vs `after` vs `none`)](#v5----explain-ab-test-before-vs-after-vs-none)
+- [Full 6-Run Tables (`v1–v4`)](#full-6-run-tables-v1v4)
+- [Caveat](#caveat)
+
 ## What the Metrics Mean
 | Column | Plain Meaning |
 |---|---|
@@ -25,6 +34,26 @@ All runs use the 500-item synthetic dataset (`testdata/benchmark_dataset.json`) 
 - **Accuracy:** **84.8% Accept** · **92.4% Top-Level** · **75.4% Exact** · **89.4% Action** · **1.4% FP** · **0.0% Missing** · **100.0% valid RE2**
 - **Speed:** `521.3s` for 500 items (**~31–52s** for a 30–50 item daily run)
 - **Fast alternative:** `--explain none` gets **82.4% Accept** / **89.4% Top-Level** in `338.5s` (**~20–34s** daily)
+
+---
+
+## v6 — `Qwen3.5-4B` Quant × KV Cache × Reasoning-Off *(in progress)*
+Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `--batch-size 12 --ctx 4096 --fa on --no-mmproj -np 1`. Pass 1 runs `--explain none` first to isolate each upgrade cleanly; Pass 2 runs `--explain before` to test stacking with the scratchpad.
+
+| Pass | Quant | KV Cache | Flags | Exact | Accept | Top-Level | Action | FP | Missing | Elapsed | Status |
+|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `none` | `Q4_K_M` *(baseline v4)* | `q4_0` | — | 72.6% | 82.4% | 89.4% | 82.8% | 1.4% | 0.0% | 338.5s | Reference |
+| `none` | `Q4_K_M` | `f16` | — | — | — | — | — | — | — | — | Running |
+| `none` | `UD-Q4_K_XL` | `f16` | — | — | — | — | — | — | — | — | Queued |
+| `none` | `Q5_K_S` | `f16` | — | — | — | — | — | — | — | — | Queued |
+| `none` | `Q5_K_M` | `f16` | VRAM-gated | — | — | — | — | — | — | — | Queued |
+| `none` | *best quant* | `f16` | `--reasoning off --reasoning-budget 0` | — | — | — | — | — | — | — | Queued |
+| `before` | `Q4_K_M` *(baseline v5)* | `q4_0` | — | **75.4%** | **84.8%** | **92.4%** | **89.4%** | 1.4% | 0.0% | 521.3s | Reference |
+| `before` | `Q4_K_M` | `f16` | — | — | — | — | — | — | — | — | Queued |
+| `before` | `UD-Q4_K_XL` | `f16` | — | — | — | — | — | — | — | — | Queued |
+| `before` | `Q5_K_S` | `f16` | — | — | — | — | — | — | — | — | Queued |
+| `before` | `Q5_K_M` | `f16` | VRAM-gated | — | — | — | — | — | — | — | Queued |
+| `before` | *best quant* | `f16` | `--reasoning off --reasoning-budget 0` | — | — | — | — | — | — | — | Queued |
 
 ---
 

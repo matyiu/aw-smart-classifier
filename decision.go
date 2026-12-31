@@ -303,3 +303,141 @@ func FormatDecisionSweepMarkdown(rows []DecisionThresholdRow) string {
 	}
 	return b.String()
 }
+
+type HybridStats struct {
+	Tier1Accepted int     `json:"tier1_accepted"`
+	Tier2Handled  int     `json:"tier2_handled"`
+	Tier1Seconds  float64 `json:"tier1_seconds"`
+	Tier2Seconds  float64 `json:"tier2_seconds"`
+	TotalSeconds  float64 `json:"total_seconds"`
+	MinConf       float64 `json:"min_conf"`
+	MinMargin     float64 `json:"min_margin"`
+}
+
+func PartitionByDecision(items []EvalItem, decisions []DecisionResult, minConf, minMargin float64) (accepted map[string]Proposal, escalated []EvalItem) {
+	accepted = make(map[string]Proposal, len(items))
+	for i, expected := range items {
+		d := decisions[i]
+		if !ShouldAcceptDecision(d, minConf, minMargin) || strings.EqualFold(expected.ExpectedAction, "new_category") {
+			escalated = append(escalated, expected)
+			continue
+		}
+		action := "assign"
+		if normalizeMode(expected.Mode) == "full" {
+			if len(expected.Item.Category) > 0 && categoryEqual(d.Category, expected.Item.Category) {
+				action = "keep"
+			} else {
+				action = "reclassify"
+			}
+		}
+		accepted[normalizeKey(expected.Item.Key)] = Proposal{
+			Key:      expected.Item.Key,
+			Action:   action,
+			Category: d.Category,
+			Regex:    BuildDeterministicRegex(expected.Item.Key, expected.Item.Source),
+			Reason:   fmt.Sprintf("tier1 conf=%.2f margin=%.2f", d.Confidence, d.Margin),
+		}
+	}
+	return accepted, escalated
+}
+
+func RunHybridEval(ctx context.Context, t1Cfg, t2Cfg EngineConfig, ds EvalDataset, batchSize int, minConf, minMargin float64) (EvalReport, HybridStats, error) {
+	var stats HybridStats
+	stats.MinConf = minConf
+	stats.MinMargin = minMargin
+	categories := extractCategoryPaths(ds.Categories)
+	totalStart := time.Now()
+
+	t1Start := time.Now()
+	t1Cfg.ExtraArgs = append(append([]string(nil), t1Cfg.ExtraArgs...), "-b", "2048", "-ub", "2048")
+	t1Eng, err := NewEngine(t1Cfg)
+	if err != nil {
+		return EvalReport{}, stats, fmt.Errorf("init tier1: %w", err)
+	}
+	if err := t1Eng.Start(ctx); err != nil {
+		return EvalReport{}, stats, fmt.Errorf("start tier1: %w", err)
+	}
+	t1LS, ok := t1Eng.(*LlamaServerEngine)
+	if !ok {
+		_ = t1Eng.Close()
+		return EvalReport{}, stats, fmt.Errorf("hybrid tier1 requires llama-server engine")
+	}
+
+	client := &http.Client{Timeout: 2 * time.Minute}
+	decisions := make([]DecisionResult, len(ds.Items))
+	for i, expected := range ds.Items {
+		dec, err := ClassifyWithSystemOne(ctx, client, t1LS.BaseURL(), t1Cfg.Model, expected.Item, categories)
+		if err != nil {
+			_ = t1Eng.Close()
+			return EvalReport{}, stats, fmt.Errorf("tier1 item %d (%s): %w", i+1, expected.Item.Key, err)
+		}
+		decisions[i] = dec
+		if (i+1)%50 == 0 || i+1 == len(ds.Items) {
+			fmt.Printf("[hybrid-t1] %d/%d items | el %.1fs\n", i+1, len(ds.Items), time.Since(t1Start).Seconds())
+		}
+	}
+	if err := t1Eng.Close(); err != nil {
+		return EvalReport{}, stats, fmt.Errorf("close tier1: %w", err)
+	}
+	stats.Tier1Seconds = time.Since(t1Start).Seconds()
+
+	accepted, escalated := PartitionByDecision(ds.Items, decisions, minConf, minMargin)
+	stats.Tier1Accepted = len(accepted)
+	stats.Tier2Handled = len(escalated)
+	fmt.Printf("[hybrid] Tier 1 unloaded in %.1fs | auto-accepted=%d | escalated=%d\n",
+		stats.Tier1Seconds, stats.Tier1Accepted, stats.Tier2Handled)
+
+	t2Proposals := make(map[string]Proposal, len(escalated))
+	totalBatches := len(ds.Items)
+	if len(escalated) > 0 {
+		t2Start := time.Now()
+		t2Eng, err := NewEngine(t2Cfg)
+		if err != nil {
+			return EvalReport{}, stats, fmt.Errorf("init tier2: %w", err)
+		}
+		if err := t2Eng.Start(ctx); err != nil {
+			return EvalReport{}, stats, fmt.Errorf("start tier2: %w", err)
+		}
+		grouped := make(map[string][]EvalItem)
+		for _, it := range escalated {
+			m := normalizeMode(it.Mode)
+			grouped[m] = append(grouped[m], it)
+		}
+		for _, mode := range orderedModes(grouped) {
+			group := grouped[mode]
+			items := make([]ItemSummary, len(group))
+			for i, gi := range group {
+				items[i] = gi.Item
+			}
+			props, batches, err := RunBatches(ctx, t2Eng, mode, categories, items, batchSize, t2Cfg.Explain)
+			if err != nil {
+				_ = t2Eng.Close()
+				return EvalReport{}, stats, fmt.Errorf("tier2 mode %s: %w", mode, err)
+			}
+			totalBatches += batches
+			for _, p := range props {
+				if k := normalizeKey(p.Key); k != "" {
+					t2Proposals[k] = p
+				}
+			}
+		}
+		if err := t2Eng.Close(); err != nil {
+			return EvalReport{}, stats, fmt.Errorf("close tier2: %w", err)
+		}
+		stats.Tier2Seconds = time.Since(t2Start).Seconds()
+	}
+
+	results := make([]EvalResult, 0, len(ds.Items))
+	for _, expected := range ds.Items {
+		k := normalizeKey(expected.Item.Key)
+		if p, ok := accepted[k]; ok {
+			results = append(results, scoreEvalItem(expected, p, true))
+			continue
+		}
+		p, ok := t2Proposals[k]
+		results = append(results, scoreEvalItem(expected, p, ok))
+	}
+	stats.TotalSeconds = time.Since(totalStart).Seconds()
+	metrics := computeEvalMetrics(t2Cfg, batchSize, results, stats.TotalSeconds, totalBatches)
+	return EvalReport{Metrics: metrics, Results: results}, stats, nil
+}

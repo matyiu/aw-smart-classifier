@@ -113,3 +113,28 @@ func TestComputeDecisionThresholdSweep(t *testing.T) {
 		t.Fatal("expected row for MinConf=0.85, MinMargin=0.20")
 	}
 }
+
+func TestPartitionByDecision(t *testing.T) {
+	items := []EvalItem{
+		{ID: "1", Mode: "uncategorized", ExpectedAction: "assign", Item: ItemSummary{Key: "github.com", Source: "web"}},
+		{ID: "2", Mode: "uncategorized", ExpectedAction: "assign", Item: ItemSummary{Key: "mystery.io", Source: "web"}},
+		{ID: "3", Mode: "uncategorized", ExpectedAction: "new_category", Item: ItemSummary{Key: "newapp", Source: "app"}},
+		{ID: "4", Mode: "full", ExpectedAction: "keep", Item: ItemSummary{Key: "vscode", Source: "app", Category: []string{"Work", "Coding"}}},
+	}
+	decisions := []DecisionResult{
+		{Key: "github.com", Category: []string{"Work", "Coding"}, Confidence: 0.92, Margin: 0.85},
+		{Key: "mystery.io", Category: []string{"Media", "Video"}, Confidence: 0.45, Margin: 0.10},
+		{Key: "newapp", Category: []string{"Other"}, Confidence: 0.99, Margin: 0.95},
+		{Key: "vscode", Category: []string{"Work", "Coding"}, Confidence: 0.90, Margin: 0.80},
+	}
+	accepted, escalated := PartitionByDecision(items, decisions, 0.70, 0.70)
+	if len(accepted) != 2 {
+		t.Fatalf("accepted len = %d, want 2", len(accepted))
+	}
+	if accepted["github.com"].Action != "assign" || accepted["vscode"].Action != "keep" {
+		t.Fatalf("unexpected accepted actions: %+v", accepted)
+	}
+	if len(escalated) != 2 || escalated[0].ID != "2" || escalated[1].ID != "3" {
+		t.Fatalf("escalated = %+v, want IDs 2 and 3", escalated)
+	}
+}

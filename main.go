@@ -52,12 +52,11 @@ func main() {
 	decisionFile := flag.String("decision-file", "", "Optional explicit GGUF file in --decision-model repo")
 	decisionConf := flag.Float64("decision-conf", 0.80, "Minimum confidence to auto-accept decision model output")
 	decisionMargin := flag.Float64("decision-margin", 0.15, "Minimum top1-top2 probability margin to auto-accept")
+	hybrid := flag.Bool("hybrid", false, "Run sequential Tier 1 decision model then Tier 2 LLM on escalated items")
 	fallbackUncatPct := flag.Float64("fallback-uncat-pct", 0.30, "Escalate batch to Tier 2 LLM if uncertain rate exceeds this")
 	comparePaths := flag.String("compare", "", "Comma-separated eval report JSON paths to compare")
 	flag.Parse()
 
-	_ = decisionConf
-	_ = decisionMargin
 	_ = fallbackUncatPct
 
 	hasReasoningBudget := false
@@ -109,6 +108,19 @@ func main() {
 		ChatTemplateKwargs: *chatTemplateKwargs,
 		OllamaURL:          *ollamaURL,
 		OllamaModel:        *model,
+	}
+
+	if *runEvalMode && *hybrid && *decisionModel != "" {
+		t1Cfg := cfg
+		t1Cfg.Model = *decisionModel
+		if *decisionFile != "" {
+			t1Cfg.HFRepo = *decisionModel
+			t1Cfg.HFFile = *decisionFile
+		}
+		if err := executeHybridEval(ctx, t1Cfg, cfg, *evalDatasetPath, *evalOut, *batchSize, *decisionConf, *decisionMargin, *asJSON); err != nil {
+			fatalf("hybrid eval failed: %v", err)
+		}
+		return
 	}
 
 	if *runEvalMode && *decisionModel != "" {
@@ -229,6 +241,31 @@ func main() {
 	} else {
 		fmt.Printf("\nDry run only. Re-run with --apply to update ActivityWatch (writes backup first).\n")
 	}
+}
+
+func executeHybridEval(ctx context.Context, t1Cfg, t2Cfg EngineConfig, datasetPath, outPath string, batchSize int, minConf, minMargin float64, asJSON bool) error {
+	ds, err := LoadEvalDataset(datasetPath)
+	if err != nil {
+		return err
+	}
+	report, stats, err := RunHybridEval(ctx, t1Cfg, t2Cfg, ds, batchSize, minConf, minMargin)
+	if err != nil {
+		return err
+	}
+	if outPath != "" {
+		if err := SaveEvalReport(outPath, report); err != nil {
+			return err
+		}
+	}
+	if asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(map[string]any{"report": report, "hybrid_stats": stats})
+	}
+	fmt.Print(FormatEvalMarkdown(report))
+	fmt.Printf("\n### Hybrid Breakdown\n\n- **Tier 1:** `%d` auto-accepted in `%.1fs` (`conf >= %.2f`, `margin >= %.2f`)\n- **Tier 2:** `%d` escalated in `%.1fs`\n- **Total (incl. load/unload):** `%.1fs`\n",
+		stats.Tier1Accepted, stats.Tier1Seconds, stats.MinConf, stats.MinMargin, stats.Tier2Handled, stats.Tier2Seconds, stats.TotalSeconds)
+	return nil
 }
 
 func executeDecisionEval(ctx context.Context, cfg EngineConfig, datasetPath, outPath string, asJSON bool) error {

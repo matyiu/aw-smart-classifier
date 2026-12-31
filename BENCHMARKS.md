@@ -7,7 +7,7 @@ All runs use the 500-item synthetic dataset (`testdata/benchmark_dataset.json`) 
 ## Table of Contents
 - [What the Metrics Mean](#what-the-metrics-mean)
 - [Winner](#winner)
-- [v8 — Phase C Curiosity & Edge-Case Sweep *(in progress)*](#v8--phase-c-curiosity--edge-case-sweep-in-progress)
+- [v8 — Phase C Curiosity & Edge-Case Sweep](#v8--phase-c-curiosity--edge-case-sweep)
 - [v7 — Phase B Challenger Sweep](#v7--phase-b-challenger-sweep)
 - [v6 — `Qwen3.5-4B` Quant × KV Cache × Reasoning-Off](#v6--qwen35-4b-quant--kv-cache--reasoning-off)
 - [Progression (`Qwen3.5-4B`, `b12 q4_0`)](#progression-qwen35-4b-b12-q4_0)
@@ -40,17 +40,22 @@ All runs use the 500-item synthetic dataset (`testdata/benchmark_dataset.json`) 
 
 ---
 
-## v8 — Phase C Curiosity & Edge-Case Sweep *(in progress)*
+## v8 — Phase C Curiosity & Edge-Case Sweep
 Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `--batch-size 12 --ctx 4096 --fa on --no-mmproj -np 1`. Remaining un-run Phase C models (`Gemma 4 E2B`, `Gemma 3 4B IT`, `SmolLM3-3B`, and `LFM2-2.6B` already ran in `v7`).
 
-| Model | Quant | KV Cache | GPU Layers (`-ngl`) | Explain | Exact | Accept | Top-Level | Action | FP | Missing | Elapsed | Status |
+| Model | Quant | KV Cache | GPU Layers (`-ngl`) | Explain | Exact | Accept | Top-Level | Action | FP | Missing | Elapsed | Notes |
 |---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|
-| **`Qwen3.5-4B` *(v6 winner ref.)*** | **`Q5_K_M`** | **`f16`** | `99` | **`before`** | **79.0%** | **89.6%** | **94.4%** | 91.2% | 1.4% | **0.0%** | 803.7s | Reference |
-| `Qwen3.5-9B` | `UD-IQ2_M` | `q4_0` | `99` | `before` | 71.4% | 81.6% | 88.4% | **93.2%** | 1.4% | **0.0%** | 836.1s | Done (#2 overall; highest Action) |
-| `Gemma 4 E4B` | `Q4_K_M` | `q4_0` | `20` *(spill)* | `none` | 69.0% | 80.0% | 86.4% | 85.6% | 1.4% | **0.0%** | 2609.9s | Done (best Western `none`) |
-| `Qwen3.5-9B` | `UD-IQ2_M` | `q4_0` | `99` | `none` | 64.6% | 74.4% | 85.6% | 90.4% | 1.4% | **0.0%** | 662.9s | Done |
-| `LFM2.5-1.2B-Thinking` | `Q4_K_M` | `f16` | `99` | `none` | 12.4% | 16.4% | 35.8% | 73.6% | **1.0%** | 7.4% | **142.4s** | Done (weak knowledge) |
-| `Gemma 4 E4B` | `Q4_K_M` | `q4_0` | `20` *(spill)* | `before` | — | — | — | — | — | — | — | Running (`full` pass, ~15m left) |
+| **`Qwen3.5-4B` *(v6 winner ref.)*** | **`Q5_K_M`** | **`f16`** | `99` | **`before`** | **79.0%** | **89.6%** | **94.4%** | 91.2% | 1.4% | **0.0%** | 803.7s | Champion (4.5× faster than Gemma) |
+| `Gemma 4 E4B` | `Q4_K_M` | `q4_0` | `20` *(spill)* | `before` | 76.0% | **87.2%** | 93.0% | 91.2% | 1.4% | **0.0%** | 3622.2s | **#2 overall / best Western** (too slow) |
+| `Qwen3.5-9B` | `UD-IQ2_M` | `q4_0` | `99` | `before` | 71.4% | 81.6% | 88.4% | **93.2%** | 1.4% | **0.0%** | 836.1s | #3 overall; highest Action; fit GPU |
+| `Gemma 4 E4B` | `Q4_K_M` | `q4_0` | `20` *(spill)* | `none` | 69.0% | 80.0% | 86.4% | 85.6% | 1.4% | **0.0%** | 2609.9s | Best Western `none` |
+| `Qwen3.5-9B` | `UD-IQ2_M` | `q4_0` | `99` | `none` | 64.6% | 74.4% | 85.6% | 90.4% | 1.4% | **0.0%** | 662.9s | Fit GPU (`-ngl 99`) |
+| `LFM2.5-1.2B-Thinking` | `Q4_K_M` | `f16` | `99` | `none` | 12.4% | 16.4% | 35.8% | 73.6% | **1.0%** | 7.4% | **142.4s** | Fastest; weak knowledge |
+
+**Takeaways:**
+- **`Qwen3.5-4B Q5_K_M + f16 + --explain before` still wins decisively** on both accuracy (**89.6% Accept**) and speed (**803.7s**).
+- **`Gemma 4 E4B` (`Q4_K_M`, CPU spill) jumped to `87.2%` Accept / `93.0%` Top-Level** (strongest non-Qwen3.5 model tested, only `-2.4%` behind the winner), **but took 60.4 min (4.5× slower)** due to spilling past 4 GB VRAM. A lower quant (`UD-IQ2_M` / `UD-IQ3_XXS`) that fits on GPU is worth checking later.
+- **`Qwen3.5-9B UD-IQ2_M` fit on GPU (`-ngl 99`)**, hit `0.0%` Missing, and achieved our **highest Action score (`93.2%`)** at `81.6%` Accept — validating dynamic 2-bit quants protected by GBNF strict `enum`!
 
 ---
 

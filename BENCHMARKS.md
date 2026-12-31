@@ -32,12 +32,12 @@ All runs use the 500-item synthetic dataset (`testdata/benchmark_dataset.json`) 
 > **Single-run numbers (`n = 1`):** Each row is one local run. Use the [Colab 5× runner](./scripts/benchmarks/colab/README.md) for median ± IQR before publishing close comparisons.
 
 ## Winner
-**`unsloth/Qwen3.5-4B-GGUF:Q5_K_M` · `--batch-size 12 --ctx 4096 --cache-type f16 --explain before`**
+**Hybrid: `T-Decision-1-2B-SystemOne` (`Q4_K_M`, `/v1/systemone`) → `Qwen3.5-4B` (`Q5_K_M`, `f16`, `--explain before`)**
 
-- **Accuracy:** **89.6% Accept** · **94.4% Top-Level** · **79.0% Exact** · **91.2% Action** · **1.4% FP** · **0.0% Missing** · **100.0% valid RE2**
-- **Speed:** `803.7s` for 500 items (**~48–80s** for a 30–50 item daily run)
-- **Fast balanced alternative:** `Q4_K_M` + `--cache-type f16 --explain before` gets **86.0% Accept / 92.2% Top-Level / 76.4% Exact** in `521.0s` (**~31–52s** daily)
-- **Fastest alternative:** `Q4_K_M` + `--cache-type q4_0 --explain none` gets **82.4% Accept** / **89.4% Top-Level** in `338.5s` (**~20–34s** daily)
+- **Peak Accuracy (`conf >= 0.90, margin >= 0.90`):** **90.0% Accept** · **94.4% Top-Level** · **79.0% Exact** · `1.4%` FP · `0.0%` Missing · `~717s` (**1.12× faster** than pure 4B)
+- **Best Balanced (`conf >= 0.70, margin >= 0.70`):** **89.6% Accept** *(zero loss!)* · **94.4% Top-Level** · **79.0% Exact** · `37.4%` Tier-1 coverage · `~532s` (**1.51× faster**)
+- **Ultra-Fast Standalone (Tier 1 only):** **81.2% Accept** · **88.0% Top-Level** · **70.0% Exact** in **`28.7s`** (**28× faster**, ~2.5s daily!)
+- **Pure Tier 2 Winner (`main` default):** `unsloth/Qwen3.5-4B-GGUF:Q5_K_M` + `f16` + `--explain before` (**89.6% Accept** · **94.4% Top-Level** · **79.0% Exact** · `803.7s`)
 
 ---
 
@@ -46,21 +46,33 @@ Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `500 / 500` closed-se
 
 | Model | Mode | Exact | Accept | Top-Level | Action | Regex | FP | Missing | Elapsed | Items/s | `<= 60s` |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| **`Qwen3.5-4B` *(v6 winner ref.)*** | `Q5_K_M`, `f16`, `--explain before` | **79.0%** | **89.6%** | **94.4%** | **91.2%** | 100.0% | 1.4% | 0.0% | 803.7s | 0.62 | no |
-| `Qwen3.5-0.8B-ft-decision-8k` | `Q8_0`, `/v1/systemone` (closed-set) | 52.2% | 62.0% | 76.0% | 79.6% | **100.0%** | 1.4% | **0.0%** | **43.3s** | **11.55** | **yes** |
+| **`T-Decision-1-2B` → `Qwen3.5-4B`** *(0.90/0.90)* | **Hybrid** (`14.4%` T1) | **79.0%** | **90.0%** | **94.4%** | — | 100.0% | 1.4% | 0.0% | ~717s | 0.70 | no |
+| **`T-Decision-1-2B` → `Qwen3.5-4B`** *(0.70/0.70)* | **Hybrid** (`37.4%` T1) | **79.0%** | **89.6%** | **94.4%** | — | 100.0% | 1.4% | 0.0% | **~532s** | 0.94 | no |
+| `Qwen3.5-4B` *(v6 winner ref.)* | `Q5_K_M`, `f16`, `--explain before` | 79.0% | 89.6% | 94.4% | **91.2%** | 100.0% | 1.4% | 0.0% | 803.7s | 0.62 | no |
+| **`T-Decision-1-2B-SystemOne`** *(pure T1)* | `Q4_K_M`, `/v1/systemone` | 70.0% | **81.2%** | **88.0%** | 86.8% | **100.0%** | 1.4% | **0.0%** | **28.7s** | **17.43** | **yes** |
+| `Qwen3.5-0.8B-ft-decision-8k` *(pure T1)* | `Q8_0`, `/v1/systemone` | 52.2% | 62.0% | 76.0% | 79.6% | **100.0%** | 1.4% | **0.0%** | 43.3s | 11.55 | **yes** |
+| `Nexus-TinyDecision-L-1.7B` | `Q8_0` | — | — | — | — | — | — | — | — | — | HTTP 501 (not decision format) |
+| `Josev-2B-SystemOne` | `q4_k-down8` | — | — | — | — | — | — | — | — | — | Unsupported arch `josev2b_systemone` |
 
-*By difficulty (`Qwen3.5-0.8B-ft-decision-8k`):* `common` **78.8% Accept** · `niche` 60.8% · `tricky` 50.5%.
+### `T-Decision-1-2B-SystemOne` Calibration & Hybrid Pareto Curve
+*(vs. `Qwen3.5-4B Q5_K_M` on identical items — Oracle upper bound: **93.6% Accept**)*
 
-### Threshold Calibration Sweep (`Tier 1 Auto-Accept` vs `Tier 2 Escalate`)
-| Min Conf | Min Margin | Auto-Accept | Coverage | Exact Prec | Accept Prec | Top-Level Prec | Escalated |
-|---:|---:|---:|---:|---:|---:|---:|---:|
-| 0.50 | 0.10 | 390/500 | 78.0% | 56.4% | 65.9% | 78.2% | 110 (22.0%) |
-| 0.65 | 0.10 | 296/500 | 59.2% | 57.8% | 66.9% | 78.0% | 204 (40.8%) |
-| 0.75 | 0.10 | 242/500 | 48.4% | 58.3% | 67.8% | 78.1% | 258 (51.6%) |
-| 0.85 | 0.10 | 180/500 | 36.0% | 62.8% | 71.1% | 80.0% | 320 (64.0%) |
-| 0.90 | 0.10 | 139/500 | 27.8% | 66.2% | 74.8% | 82.0% | 361 (72.2%) |
+| T1 Confidence Bucket | Count | T1 Accept | T2 Accept | Delta (T1 − T2) |
+|---|---:|---:|---:|---:|
+| `[0.00, 0.50)` | 127 | 60.6% | 79.5% | -18.9% |
+| `[0.50, 0.70)` | 135 | 80.0% | 91.1% | -11.1% |
+| `[0.70, 0.85)` | 97 | 89.7% | 91.8% | -2.1% |
+| `[0.85, 0.95)` | 99 | 93.9% | 94.9% | -1.0% |
+| `[0.95, 0.99)` | 42 | **97.6%** | **97.6%** | **+0.0%** |
 
-**Calibration Diagnostic (`Tier 1: Qwen3.5-0.8B-ft-decision-8k` vs `Tier 2: Qwen3.5-4B Q5_K_M` on identical items):**
+| Min Conf | Min Margin | T1 Cov | T1 Prec | Hyb Exact | Hyb Accept | Hyb Top-Level | Est. Elapsed | Speedup |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **0.90** | **0.90** | 14.4% | 95.8% | **79.0%** | **90.0%** | **94.4%** | 717s | 1.12× |
+| 0.85 | 0.85 | 22.4% | 95.5% | 78.8% | 89.8% | 94.4% | 652s | 1.23× |
+| **0.70** | **0.70** | **37.4%** | 94.7% | **79.0%** | **89.6%** | **94.4%** | **532s** | **1.51×** |
+| 0.75 | 0.50 | 41.8% | 93.8% | 78.4% | 89.4% | 94.0% | 496s | 1.62× |
+
+### `Qwen3.5-0.8B-ft-decision-8k` Calibration Diagnostic (Rejected Zero-Shot)
 
 | T1 Confidence Bucket | Count | T1 Accept | T2 Accept | Delta (T1 − T2) |
 |---|---:|---:|---:|---:|

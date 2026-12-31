@@ -7,6 +7,7 @@ All runs use the 500-item synthetic dataset (`testdata/benchmark_dataset.json`) 
 ## Table of Contents
 - [What the Metrics Mean](#what-the-metrics-mean)
 - [Winner](#winner)
+- [v8 — Phase C Curiosity & Edge-Case Sweep *(in progress)*](#v8--phase-c-curiosity--edge-case-sweep-in-progress)
 - [v7 — Phase B Challenger Sweep](#v7--phase-b-challenger-sweep)
 - [v6 — `Qwen3.5-4B` Quant × KV Cache × Reasoning-Off](#v6--qwen35-4b-quant--kv-cache--reasoning-off)
 - [Progression (`Qwen3.5-4B`, `b12 q4_0`)](#progression-qwen35-4b-b12-q4_0)
@@ -36,6 +37,18 @@ All runs use the 500-item synthetic dataset (`testdata/benchmark_dataset.json`) 
 - **Speed:** `803.7s` for 500 items (**~48–80s** for a 30–50 item daily run)
 - **Fast balanced alternative:** `Q4_K_M` + `--cache-type f16 --explain before` gets **86.0% Accept / 92.2% Top-Level / 76.4% Exact** in `521.0s` (**~31–52s** daily)
 - **Fastest alternative:** `Q4_K_M` + `--cache-type q4_0 --explain none` gets **82.4% Accept** / **89.4% Top-Level** in `338.5s` (**~20–34s** daily)
+
+---
+
+## v8 — Phase C Curiosity & Edge-Case Sweep *(in progress)*
+Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `--batch-size 12 --ctx 4096 --fa on --no-mmproj -np 1`. Remaining un-run Phase C models (`Gemma 4 E2B`, `Gemma 3 4B IT`, `SmolLM3-3B`, and `LFM2-2.6B` already ran in `v7`).
+
+| Model | Quant | KV Cache | GPU Layers (`-ngl`) | Explain | Exact | Accept | Top-Level | Action | FP | Missing | Elapsed | Status |
+|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| **`Qwen3.5-4B` *(v6 winner ref.)*** | **`Q5_K_M`** | **`f16`** | `99` | **`before`** | **79.0%** | **89.6%** | **94.4%** | **91.2%** | 1.4% | **0.0%** | 803.7s | Reference |
+| `LFM2.5-1.2B-Thinking` | `Q4_K_M` | `f16` | `99` | `none` | — | — | — | — | — | — | — | Running |
+| `Qwen3.5-9B` | `UD-IQ2_M` | `q4_0` | `99` *(or `28` spill)* | `none` | — | — | — | — | — | — | — | Queued |
+| `Gemma 4 E4B` | `Q4_K_M` | `q4_0` | `20` *(partial spill)* | `none` | — | — | — | — | — | — | — | Queued |
 
 ---
 

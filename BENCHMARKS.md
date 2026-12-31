@@ -60,7 +60,18 @@ Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `500 / 500` closed-se
 | 0.85 | 0.10 | 180/500 | 36.0% | 62.8% | 71.1% | 80.0% | 320 (64.0%) |
 | 0.90 | 0.10 | 139/500 | 27.8% | 66.2% | 74.8% | 82.0% | 361 (72.2%) |
 
-**Takeaway:** `/v1/systemone` is **18.6× faster** than `Qwen3.5-4B Q5_K_M` (`43.3s` vs `803.7s`, **~4s daily**), zero `"NEW"` hallucinations, and `100.0%` valid RE2. However, the **zero-shot `0.8B`** model tops out at `74.8%` Accept precision even at `minConf=0.90` — so we should **keep `Qwen3.5-4B Q5_K_M` as the production default** on `main` for now, and treat this **`/v1/systemone` architecture as the prime target for Phase E fine-tuning** (2k–4k verified AW rows).
+**Calibration Diagnostic (`Tier 1: Qwen3.5-0.8B-ft-decision-8k` vs `Tier 2: Qwen3.5-4B Q5_K_M` on identical items):**
+
+| T1 Confidence Bucket | Count | T1 Accept | T2 Accept | Delta (T1 − T2) |
+|---|---:|---:|---:|---:|
+| `[0.00, 0.50)` | 110 | 48.2% | 90.0% | -41.8% |
+| `[0.50, 0.70)` | 120 | 61.7% | 89.2% | -27.5% |
+| `[0.70, 0.85)` | 90 | 61.1% | 92.2% | -31.1% |
+| `[0.85, 0.95)` | 86 | 66.3% | 89.5% | -23.3% |
+| `[0.95, 0.99)` | 63 | 71.4% | 85.7% | -14.3% |
+| `[0.99, 1.01)` | 31 | 83.9% | 90.3% | **-6.5%** |
+
+**Takeaway:** `/v1/systemone` is **18.6× faster** than `Qwen3.5-4B Q5_K_M` (`43.3s` vs `803.7s`, **~4s daily**), zero `"NEW"` hallucinations, and `100.0%` valid RE2. However, the zero-shot `0.8B` weights are **overconfident and strictly worse than Tier 2 in every single confidence bucket** (even at `>= 0.99`, T1 is `83.9%` vs T2 `90.3%`). No `(min_conf, min_margin)` threshold beats `Qwen3.5-4B Q5_K_M` (`89.6%` Accept) — the best near-lossless hybrid (`0.99/0.95`) gives `89.2%` Accept in `797s` (`1.01×`). Keep `Qwen3.5-4B Q5_K_M` as default on `main`, and target **`/v1/systemone` fine-tuning** in Phase E (fixing both domain knowledge and calibration).
 
 ---
 

@@ -250,7 +250,7 @@ func executeDecisionEval(ctx context.Context, cfg EngineConfig, datasetPath, out
 		return fmt.Errorf("decision eval requires llama-server engine")
 	}
 	client := &http.Client{Timeout: 2 * time.Minute}
-	report, _, sweep, err := RunDecisionEval(ctx, client, ls.BaseURL(), cfg.Model, ds, cfg)
+	report, decisions, sweep, err := RunDecisionEval(ctx, client, ls.BaseURL(), cfg.Model, ds, cfg)
 	if err != nil {
 		return err
 	}
@@ -262,7 +262,7 @@ func executeDecisionEval(ctx context.Context, cfg EngineConfig, datasetPath, out
 	if asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(map[string]any{"report": report, "threshold_sweep": sweep})
+		return enc.Encode(map[string]any{"report": report, "decisions": decisions, "threshold_sweep": sweep})
 	}
 	fmt.Print(FormatEvalMarkdown(report))
 	fmt.Print(FormatDecisionSweepMarkdown(sweep))

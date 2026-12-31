@@ -7,10 +7,11 @@ All runs use the 500-item synthetic dataset (`testdata/benchmark_dataset.json`) 
 ## Table of Contents
 - [What the Metrics Mean](#what-the-metrics-mean)
 - [Winner](#winner)
-- [v8 — Phase C Curiosity & Edge-Case Sweep](#v8--phase-c-curiosity--edge-case-sweep)
-- [v7 — Phase B Challenger Sweep](#v7--phase-b-challenger-sweep)
-- [v6 — `Qwen3.5-4B` Quant × KV Cache × Reasoning-Off](#v6--qwen35-4b-quant--kv-cache--reasoning-off)
-- [Progression (`Qwen3.5-4B`, `b12 q4_0`)](#progression-qwen35-4b-b12-q4_0)
+- [Experiment 4 — Decision Models & Hybrid Routing (`/v1/systemone`)](#experiment-4--decision-models--hybrid-routing-v1systemone)
+- [Experiment 3 — Curiosity & Edge-Case Sweep](#experiment-3--curiosity--edge-case-sweep)
+- [Experiment 2 — Challenger Model Sweep](#experiment-2--challenger-model-sweep)
+- [Experiment 1 — `Qwen3.5-4B` Quant × KV Cache × Reasoning-Off](#experiment-1--qwen35-4b-quant--kv-cache--reasoning-off)
+- [Pipeline Versions (`v1–v5`, `Qwen3.5-4B` `b12 q4_0`)](#pipeline-versions-v1v5-qwen35-4b-b12-q4_0)
 - [v5 — `--explain` A/B Test (`before` vs `after` vs `none`)](#v5----explain-ab-test-before-vs-after-vs-none)
 - [Full 6-Run Tables (`v1–v4`)](#full-6-run-tables-v1v4)
 - [Caveat](#caveat)
@@ -31,16 +32,72 @@ All runs use the 500-item synthetic dataset (`testdata/benchmark_dataset.json`) 
 > **Single-run numbers (`n = 1`):** Each row is one local run. Use the [Colab 5× runner](./scripts/benchmarks/colab/README.md) for median ± IQR before publishing close comparisons.
 
 ## Winner
-**`unsloth/Qwen3.5-4B-GGUF:Q5_K_M` · `--batch-size 12 --ctx 4096 --cache-type f16 --explain before`**
 
-- **Accuracy:** **89.6% Accept** · **94.4% Top-Level** · **79.0% Exact** · **91.2% Action** · **1.4% FP** · **0.0% Missing** · **100.0% valid RE2**
+### Hybrid Winner *(Live Sequential Tier 1 → Tier 2)*
+**`T-Decision-1-2B-SystemOne` (`Q4_K_M`, `/v1/systemone`, `0.70/0.70`) → `Qwen3.5-4B` (`Q5_K_M`, `f16`, `--explain before`)**
+- **Best Precision + Velocity:** **86.8% Accept** · **94.0% Top-Level** · **76.8% Exact** · **95.0% Action** *(record!)* · `1.4%` FP · `0.0%` Missing · **`578.4s`** (**1.39× faster** than pure 4B; Tier 1 unloaded cleanly in `34.9s`, Tier 2 ran `313` items in `543.5s`)
+- **Stricter Hybrid (`0.90/0.90`):** **87.8% Accept** · **95.0% Top-Level** *(record!)* · **78.8% Exact** · `91.0%` Action · `745.7s` (**1.08× faster**; `72` T1 / `428` T2)
+- **Ultra-Fast Standalone (Tier 1 only):** **81.2% Accept** · **88.0% Top-Level** · **70.0% Exact** in **`28.7s`** (**28× faster**, ~2–3s daily!)
+
+### Non-Hybrid Winner *(Single Model)*
+**`unsloth/Qwen3.5-4B-GGUF:Q5_K_M` · `--batch-size 12 --ctx 4096 --cache-type f16 --explain before`**
+- **Accuracy:** **89.6% Accept** *(highest live Accept!)* · **94.4% Top-Level** · **79.0% Exact** · **91.2% Action** · `1.4%` FP · `0.0%` Missing · **100.0% valid RE2**
 - **Speed:** `803.7s` for 500 items (**~48–80s** for a 30–50 item daily run)
-- **Fast balanced alternative:** `Q4_K_M` + `--cache-type f16 --explain before` gets **86.0% Accept / 92.2% Top-Level / 76.4% Exact** in `521.0s` (**~31–52s** daily)
-- **Fastest alternative:** `Q4_K_M` + `--cache-type q4_0 --explain none` gets **82.4% Accept** / **89.4% Top-Level** in `338.5s` (**~20–34s** daily)
+- **Fast balanced single model:** `Q4_K_M` + `f16` + `--explain before` (**86.0% Accept** · `92.2%` Top-Level · `76.4%` Exact · `521.0s`)
 
 ---
 
-## v8 — Phase C Curiosity & Edge-Case Sweep
+## Experiment 4 — Decision Models & Hybrid Routing (`/v1/systemone`)
+Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `500 / 500` closed-set items (zero `new_category` items in `testdata/benchmark_dataset.json`), `-b 2048 -ub 2048 --ctx 4096 --cache-type f16`.
+
+| Model | Mode | Exact | Accept | Top-Level | Action | Regex | FP | Missing | Elapsed | Items/s | `<= 60s` |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| **`T-Decision-1-2B` → `Qwen3.5-4B`** *(0.90/0.90)* | **Live Hybrid** (`72` T1 / `428` T2) | 78.8% | 87.8% | **95.0%** | 91.0% | 100.0% | 1.4% | **0.0%** | 745.7s | 0.67 | no |
+| **`T-Decision-1-2B` → `Qwen3.5-4B`** *(0.70/0.70)* | **Live Hybrid** (`187` T1 / `313` T2) | 76.8% | 86.8% | 94.0% | **95.0%** | 100.0% | 1.4% | **0.0%** | **578.4s** | 0.86 | no |
+| `T-Decision-1-2B` → `Qwen3.5-4B` *(0.90/0.90 sim.)* | Offline sim (`14.4%` T1) | 79.0% | 90.0% | 94.4% | — | 100.0% | 1.4% | 0.0% | ~717s | 0.70 | no |
+| `T-Decision-1-2B` → `Qwen3.5-4B` *(0.70/0.70 sim.)* | Offline sim (`37.4%` T1) | 79.0% | 89.6% | 94.4% | — | 100.0% | 1.4% | 0.0% | ~532s | 0.94 | no |
+| **`Qwen3.5-4B` *(Non-Hybrid Winner)*** | `Q5_K_M`, `f16`, `--explain before` | **79.0%** | **89.6%** | 94.4% | 91.2% | 100.0% | 1.4% | **0.0%** | 803.7s | 0.62 | no |
+| **`T-Decision-1-2B-SystemOne`** *(pure T1)* | `Q4_K_M`, `/v1/systemone` | 70.0% | **81.2%** | **88.0%** | 86.8% | **100.0%** | 1.4% | **0.0%** | **28.7s** | **17.43** | **yes** |
+| `Qwen3.5-0.8B-ft-decision-8k` *(pure T1)* | `Q8_0`, `/v1/systemone` | 52.2% | 62.0% | 76.0% | 79.6% | **100.0%** | 1.4% | **0.0%** | 43.3s | 11.55 | **yes** |
+| `Nexus-TinyDecision-L-1.7B` | `Q8_0` | — | — | — | — | — | — | — | — | — | HTTP 501 (not decision format) |
+| `Josev-2B-SystemOne` | `q4_k-down8` | — | — | — | — | — | — | — | — | — | Unsupported arch `josev2b_systemone` |
+
+*Live hybrid note (`578.4s` = `34.9s` Tier 1 incl. unload + `543.5s` Tier 2 on 313 escalated items):* `1.39×` faster than pure `Qwen3.5-4B Q5_K_M` with a **new all-time high `95.0%` Action** and `94.0%` Top-Level, though `Accept` was **`86.8%`** (`-2.8%` vs. the offline simulation's `89.6%`) because re-batching only the hard/escalated items shifted `Qwen3.5-4B`'s batch context.
+
+### `T-Decision-1-2B-SystemOne` Calibration & Hybrid Pareto Curve
+*(vs. `Qwen3.5-4B Q5_K_M` on identical items — Oracle upper bound: **93.6% Accept**)*
+
+| T1 Confidence Bucket | Count | T1 Accept | T2 Accept | Delta (T1 − T2) |
+|---|---:|---:|---:|---:|
+| `[0.00, 0.50)` | 127 | 60.6% | 79.5% | -18.9% |
+| `[0.50, 0.70)` | 135 | 80.0% | 91.1% | -11.1% |
+| `[0.70, 0.85)` | 97 | 89.7% | 91.8% | -2.1% |
+| `[0.85, 0.95)` | 99 | 93.9% | 94.9% | -1.0% |
+| `[0.95, 0.99)` | 42 | **97.6%** | **97.6%** | **+0.0%** |
+
+| Min Conf | Min Margin | T1 Cov | T1 Prec | Hyb Exact | Hyb Accept | Hyb Top-Level | Est. Elapsed | Speedup |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **0.90** | **0.90** | 14.4% | 95.8% | **79.0%** | **90.0%** | **94.4%** | 717s | 1.12× |
+| 0.85 | 0.85 | 22.4% | 95.5% | 78.8% | 89.8% | 94.4% | 652s | 1.23× |
+| **0.70** | **0.70** | **37.4%** | 94.7% | **79.0%** | **89.6%** | **94.4%** | **532s** | **1.51×** |
+| 0.75 | 0.50 | 41.8% | 93.8% | 78.4% | 89.4% | 94.0% | 496s | 1.62× |
+
+### `Qwen3.5-0.8B-ft-decision-8k` Calibration Diagnostic (Rejected Zero-Shot)
+
+| T1 Confidence Bucket | Count | T1 Accept | T2 Accept | Delta (T1 − T2) |
+|---|---:|---:|---:|---:|
+| `[0.00, 0.50)` | 110 | 48.2% | 90.0% | -41.8% |
+| `[0.50, 0.70)` | 120 | 61.7% | 89.2% | -27.5% |
+| `[0.70, 0.85)` | 90 | 61.1% | 92.2% | -31.1% |
+| `[0.85, 0.95)` | 86 | 66.3% | 89.5% | -23.3% |
+| `[0.95, 0.99)` | 63 | 71.4% | 85.7% | -14.3% |
+| `[0.99, 1.01)` | 31 | 83.9% | 90.3% | **-6.5%** |
+
+**Takeaway:** `/v1/systemone` is **18.6× faster** than `Qwen3.5-4B Q5_K_M` (`43.3s` vs `803.7s`, **~4s daily**), zero `"NEW"` hallucinations, and `100.0%` valid RE2. However, the zero-shot `0.8B` weights are **overconfident and strictly worse than Tier 2 in every single confidence bucket** (even at `>= 0.99`, T1 is `83.9%` vs T2 `90.3%`). No `(min_conf, min_margin)` threshold beats `Qwen3.5-4B Q5_K_M` (`89.6%` Accept) — the best near-lossless hybrid (`0.99/0.95`) gives `89.2%` Accept in `797s` (`1.01×`). Keep `Qwen3.5-4B Q5_K_M` as default on `main`, and target **`/v1/systemone` fine-tuning** in Phase E (fixing both domain knowledge and calibration).
+
+---
+
+## Experiment 3 — Curiosity & Edge-Case Sweep
 Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `--batch-size 12 --ctx 4096 --fa on --no-mmproj -np 1`. Remaining un-run Phase C models (`Gemma 4 E2B`, `Gemma 3 4B IT`, `SmolLM3-3B`, and `LFM2-2.6B` already ran in `v7`).
 
 | Model | Quant | KV Cache | GPU Layers (`-ngl`) | Explain | Exact | Accept | Top-Level | Action | FP | Missing | Elapsed | Notes |
@@ -59,7 +116,7 @@ Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `--batch-size 12 --ct
 
 ---
 
-## v7 — Phase B Challenger Sweep
+## Experiment 2 — Challenger Model Sweep
 Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `--batch-size 12 --ctx 4096 --fa on --no-mmproj -np 1`. `Dory 2.0 4B` skipped (`b13812` lacks `dory2.num_loops`). Tier 2 models ran Pass 1 (`--explain none`) only because none reached `Accept >= 70%`.
 
 | Model | Quant | KV Cache | Explain | Exact | Accept | Top-Level | Action | FP | Missing | Elapsed |
@@ -80,7 +137,7 @@ Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `--batch-size 12 --ct
 
 ---
 
-## v6 — `Qwen3.5-4B` Quant × KV Cache × Reasoning-Off
+## Experiment 1 — `Qwen3.5-4B` Quant × KV Cache × Reasoning-Off
 Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `--batch-size 12 --ctx 4096 --fa on --no-mmproj -np 1`. Pass 1 ran `--explain none` first to isolate each upgrade cleanly; Pass 2 ran `--explain before` to test stacking with the scratchpad.
 
 | Pass | Quant | KV Cache | Flags | Exact | Accept | Top-Level | Action | FP | Missing | Elapsed | Notes |
@@ -104,7 +161,7 @@ Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `--batch-size 12 --ct
 
 ---
 
-## Progression (`Qwen3.5-4B`, `b12 q4_0`)
+## Pipeline Versions (`v1–v5`, `Qwen3.5-4B` `b12 q4_0`)
 
 | Version | Change | Exact | Accept | Top-Level | Action | Regex | FP | Missing | Elapsed |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|

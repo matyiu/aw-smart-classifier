@@ -7,11 +7,11 @@ All runs use the 500-item synthetic dataset (`testdata/benchmark_dataset.json`) 
 ## Table of Contents
 - [What the Metrics Mean](#what-the-metrics-mean)
 - [Winner](#winner)
-- [Phase D — `/v1/systemone` Closed-Set Decision Model (`feat/phase-d-decision-model`)](#phase-d--v1systemone-closed-set-decision-model-featphase-d-decision-model)
-- [v8 — Phase C Curiosity & Edge-Case Sweep](#v8--phase-c-curiosity--edge-case-sweep)
-- [v7 — Phase B Challenger Sweep](#v7--phase-b-challenger-sweep)
-- [v6 — `Qwen3.5-4B` Quant × KV Cache × Reasoning-Off](#v6--qwen35-4b-quant--kv-cache--reasoning-off)
-- [Progression (`Qwen3.5-4B`, `b12 q4_0`)](#progression-qwen35-4b-b12-q4_0)
+- [Experiment 4 — Decision Models & Hybrid Routing (`/v1/systemone`)](#experiment-4--decision-models--hybrid-routing-v1systemone)
+- [Experiment 3 — Curiosity & Edge-Case Sweep](#experiment-3--curiosity--edge-case-sweep)
+- [Experiment 2 — Challenger Model Sweep](#experiment-2--challenger-model-sweep)
+- [Experiment 1 — `Qwen3.5-4B` Quant × KV Cache × Reasoning-Off](#experiment-1--qwen35-4b-quant--kv-cache--reasoning-off)
+- [Pipeline Versions (`v1–v5`, `Qwen3.5-4B` `b12 q4_0`)](#pipeline-versions-v1v5-qwen35-4b-b12-q4_0)
 - [v5 — `--explain` A/B Test (`before` vs `after` vs `none`)](#v5----explain-ab-test-before-vs-after-vs-none)
 - [Full 6-Run Tables (`v1–v4`)](#full-6-run-tables-v1v4)
 - [Caveat](#caveat)
@@ -41,7 +41,7 @@ All runs use the 500-item synthetic dataset (`testdata/benchmark_dataset.json`) 
 
 ---
 
-## Phase D — `/v1/systemone` Closed-Set Decision Model (`feat/phase-d-decision-model`)
+## Experiment 4 — Decision Models & Hybrid Routing (`/v1/systemone`)
 Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `500 / 500` closed-set items (zero `new_category` items in `testdata/benchmark_dataset.json`), `-b 2048 -ub 2048 --ctx 4096 --cache-type f16`.
 
 | Model | Mode | Exact | Accept | Top-Level | Action | Regex | FP | Missing | Elapsed | Items/s | `<= 60s` |
@@ -87,7 +87,7 @@ Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `500 / 500` closed-se
 
 ---
 
-## v8 — Phase C Curiosity & Edge-Case Sweep
+## Experiment 3 — Curiosity & Edge-Case Sweep
 Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `--batch-size 12 --ctx 4096 --fa on --no-mmproj -np 1`. Remaining un-run Phase C models (`Gemma 4 E2B`, `Gemma 3 4B IT`, `SmolLM3-3B`, and `LFM2-2.6B` already ran in `v7`).
 
 | Model | Quant | KV Cache | GPU Layers (`-ngl`) | Explain | Exact | Accept | Top-Level | Action | FP | Missing | Elapsed | Notes |
@@ -106,7 +106,7 @@ Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `--batch-size 12 --ct
 
 ---
 
-## v7 — Phase B Challenger Sweep
+## Experiment 2 — Challenger Model Sweep
 Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `--batch-size 12 --ctx 4096 --fa on --no-mmproj -np 1`. `Dory 2.0 4B` skipped (`b13812` lacks `dory2.num_loops`). Tier 2 models ran Pass 1 (`--explain none`) only because none reached `Accept >= 70%`.
 
 | Model | Quant | KV Cache | Explain | Exact | Accept | Top-Level | Action | FP | Missing | Elapsed |
@@ -127,7 +127,7 @@ Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `--batch-size 12 --ct
 
 ---
 
-## v6 — `Qwen3.5-4B` Quant × KV Cache × Reasoning-Off
+## Experiment 1 — `Qwen3.5-4B` Quant × KV Cache × Reasoning-Off
 Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `--batch-size 12 --ctx 4096 --fa on --no-mmproj -np 1`. Pass 1 ran `--explain none` first to isolate each upgrade cleanly; Pass 2 ran `--explain before` to test stacking with the scratchpad.
 
 | Pass | Quant | KV Cache | Flags | Exact | Accept | Top-Level | Action | FP | Missing | Elapsed | Notes |
@@ -151,7 +151,7 @@ Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `--batch-size 12 --ct
 
 ---
 
-## Progression (`Qwen3.5-4B`, `b12 q4_0`)
+## Pipeline Versions (`v1–v5`, `Qwen3.5-4B` `b12 q4_0`)
 
 | Version | Change | Exact | Accept | Top-Level | Action | Regex | FP | Missing | Elapsed |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|

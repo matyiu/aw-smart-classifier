@@ -46,13 +46,16 @@ Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `500 / 500` closed-se
 
 | Model | Mode | Exact | Accept | Top-Level | Action | Regex | FP | Missing | Elapsed | Items/s | `<= 60s` |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| **`T-Decision-1-2B` → `Qwen3.5-4B`** *(0.90/0.90)* | **Hybrid** (`14.4%` T1) | **79.0%** | **90.0%** | **94.4%** | — | 100.0% | 1.4% | 0.0% | ~717s | 0.70 | no |
-| **`T-Decision-1-2B` → `Qwen3.5-4B`** *(0.70/0.70)* | **Hybrid** (`37.4%` T1) | **79.0%** | **89.6%** | **94.4%** | — | 100.0% | 1.4% | 0.0% | **~532s** | 0.94 | no |
-| `Qwen3.5-4B` *(v6 winner ref.)* | `Q5_K_M`, `f16`, `--explain before` | 79.0% | 89.6% | 94.4% | **91.2%** | 100.0% | 1.4% | 0.0% | 803.7s | 0.62 | no |
+| **`T-Decision-1-2B` → `Qwen3.5-4B`** *(0.70/0.70)* | **Live Hybrid** (`187` T1 / `313` T2) | 76.8% | 86.8% | 94.0% | **95.0%** | 100.0% | 1.4% | **0.0%** | **578.4s** | 0.86 | no |
+| `T-Decision-1-2B` → `Qwen3.5-4B` *(0.90/0.90 sim.)* | Offline sim (`14.4%` T1) | **79.0%** | **90.0%** | **94.4%** | — | 100.0% | 1.4% | 0.0% | ~717s | 0.70 | no |
+| `T-Decision-1-2B` → `Qwen3.5-4B` *(0.70/0.70 sim.)* | Offline sim (`37.4%` T1) | 79.0% | 89.6% | 94.4% | — | 100.0% | 1.4% | 0.0% | ~532s | 0.94 | no |
+| `Qwen3.5-4B` *(Exp. 1 winner ref.)* | `Q5_K_M`, `f16`, `--explain before` | **79.0%** | **89.6%** | **94.4%** | 91.2% | 100.0% | 1.4% | 0.0% | 803.7s | 0.62 | no |
 | **`T-Decision-1-2B-SystemOne`** *(pure T1)* | `Q4_K_M`, `/v1/systemone` | 70.0% | **81.2%** | **88.0%** | 86.8% | **100.0%** | 1.4% | **0.0%** | **28.7s** | **17.43** | **yes** |
 | `Qwen3.5-0.8B-ft-decision-8k` *(pure T1)* | `Q8_0`, `/v1/systemone` | 52.2% | 62.0% | 76.0% | 79.6% | **100.0%** | 1.4% | **0.0%** | 43.3s | 11.55 | **yes** |
 | `Nexus-TinyDecision-L-1.7B` | `Q8_0` | — | — | — | — | — | — | — | — | — | HTTP 501 (not decision format) |
 | `Josev-2B-SystemOne` | `q4_k-down8` | — | — | — | — | — | — | — | — | — | Unsupported arch `josev2b_systemone` |
+
+*Live hybrid note (`578.4s` = `34.9s` Tier 1 incl. unload + `543.5s` Tier 2 on 313 escalated items):* `1.39×` faster than pure `Qwen3.5-4B Q5_K_M` with a **new all-time high `95.0%` Action** and `94.0%` Top-Level, though `Accept` was **`86.8%`** (`-2.8%` vs. the offline simulation's `89.6%`) because re-batching only the hard/escalated items shifted `Qwen3.5-4B`'s batch context.
 
 ### `T-Decision-1-2B-SystemOne` Calibration & Hybrid Pareto Curve
 *(vs. `Qwen3.5-4B Q5_K_M` on identical items — Oracle upper bound: **93.6% Accept**)*

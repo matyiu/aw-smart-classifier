@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -47,8 +48,17 @@ func main() {
 	runEvalMode := flag.Bool("eval", false, "Run ground-truth benchmark dataset instead of ActivityWatch")
 	evalDatasetPath := flag.String("eval-dataset", "testdata/benchmark_dataset.json", "Benchmark dataset JSON path")
 	evalOut := flag.String("eval-out", "", "Save benchmark EvalReport JSON to path")
+	decisionModel := flag.String("decision-model", "", "HF repo for /v1/systemone decision model evaluation")
+	decisionFile := flag.String("decision-file", "", "Optional explicit GGUF file in --decision-model repo")
+	decisionConf := flag.Float64("decision-conf", 0.80, "Minimum confidence to auto-accept decision model output")
+	decisionMargin := flag.Float64("decision-margin", 0.15, "Minimum top1-top2 probability margin to auto-accept")
+	fallbackUncatPct := flag.Float64("fallback-uncat-pct", 0.30, "Escalate batch to Tier 2 LLM if uncertain rate exceeds this")
 	comparePaths := flag.String("compare", "", "Comma-separated eval report JSON paths to compare")
 	flag.Parse()
+
+	_ = decisionConf
+	_ = decisionMargin
+	_ = fallbackUncatPct
 
 	hasReasoningBudget := false
 	flag.Visit(func(f *flag.Flag) {
@@ -99,6 +109,19 @@ func main() {
 		ChatTemplateKwargs: *chatTemplateKwargs,
 		OllamaURL:          *ollamaURL,
 		OllamaModel:        *model,
+	}
+
+	if *runEvalMode && *decisionModel != "" {
+		dcfg := cfg
+		dcfg.Model = *decisionModel
+		if *decisionFile != "" {
+			dcfg.HFRepo = *decisionModel
+			dcfg.HFFile = *decisionFile
+		}
+		if err := executeDecisionEval(ctx, dcfg, *evalDatasetPath, *evalOut, *asJSON); err != nil {
+			fatalf("decision eval failed: %v", err)
+		}
+		return
 	}
 
 	if *runEvalMode {
@@ -205,6 +228,44 @@ func main() {
 	} else {
 		fmt.Printf("\nDry run only. Re-run with --apply to update ActivityWatch (writes backup first).\n")
 	}
+}
+
+func executeDecisionEval(ctx context.Context, cfg EngineConfig, datasetPath, outPath string, asJSON bool) error {
+	ds, err := LoadEvalDataset(datasetPath)
+	if err != nil {
+		return err
+	}
+	eng, err := NewEngine(cfg)
+	if err != nil {
+		return err
+	}
+	if err := eng.Start(ctx); err != nil {
+		return err
+	}
+	defer func() { _ = eng.Close() }()
+
+	ls, ok := eng.(*LlamaServerEngine)
+	if !ok {
+		return fmt.Errorf("decision eval requires llama-server engine")
+	}
+	client := &http.Client{Timeout: 2 * time.Minute}
+	report, _, sweep, err := RunDecisionEval(ctx, client, ls.BaseURL(), cfg.Model, ds, cfg)
+	if err != nil {
+		return err
+	}
+	if outPath != "" {
+		if err := SaveEvalReport(outPath, report); err != nil {
+			return err
+		}
+	}
+	if asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(map[string]any{"report": report, "threshold_sweep": sweep})
+	}
+	fmt.Print(FormatEvalMarkdown(report))
+	fmt.Print(FormatDecisionSweepMarkdown(sweep))
+	return nil
 }
 
 func executeEval(ctx context.Context, cfg EngineConfig, datasetPath, outPath string, batchSize int, asJSON bool) error {

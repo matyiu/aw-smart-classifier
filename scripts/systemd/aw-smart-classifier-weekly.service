@@ -4,5 +4,5 @@ After=graphical-session.target
 
 [Service]
 Type=oneshot
-Environment=AW_SC_APPLY=0
+Environment=AW_SC_APPLY=1
 ExecStart=/home/rjeffvalle/Projects/aw-smart-classifier/scripts/aw-weekly-prompt.sh

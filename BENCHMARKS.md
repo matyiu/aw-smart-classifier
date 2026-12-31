@@ -7,6 +7,7 @@ All runs use the 500-item synthetic dataset (`testdata/benchmark_dataset.json`) 
 ## Table of Contents
 - [What the Metrics Mean](#what-the-metrics-mean)
 - [Winner](#winner)
+- [Phase D — `/v1/systemone` Closed-Set Decision Model (`feat/phase-d-decision-model`)](#phase-d--v1systemone-closed-set-decision-model-featphase-d-decision-model)
 - [v8 — Phase C Curiosity & Edge-Case Sweep](#v8--phase-c-curiosity--edge-case-sweep)
 - [v7 — Phase B Challenger Sweep](#v7--phase-b-challenger-sweep)
 - [v6 — `Qwen3.5-4B` Quant × KV Cache × Reasoning-Off](#v6--qwen35-4b-quant--kv-cache--reasoning-off)
@@ -37,6 +38,29 @@ All runs use the 500-item synthetic dataset (`testdata/benchmark_dataset.json`) 
 - **Speed:** `803.7s` for 500 items (**~48–80s** for a 30–50 item daily run)
 - **Fast balanced alternative:** `Q4_K_M` + `--cache-type f16 --explain before` gets **86.0% Accept / 92.2% Top-Level / 76.4% Exact** in `521.0s` (**~31–52s** daily)
 - **Fastest alternative:** `Q4_K_M` + `--cache-type q4_0 --explain none` gets **82.4% Accept** / **89.4% Top-Level** in `338.5s` (**~20–34s** daily)
+
+---
+
+## Phase D — `/v1/systemone` Closed-Set Decision Model (`feat/phase-d-decision-model`)
+Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `500 / 500` closed-set items (zero `new_category` items in `testdata/benchmark_dataset.json`), `-b 2048 -ub 2048 --ctx 4096 --cache-type f16`.
+
+| Model | Mode | Exact | Accept | Top-Level | Action | Regex | FP | Missing | Elapsed | Items/s | `<= 60s` |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| **`Qwen3.5-4B` *(v6 winner ref.)*** | `Q5_K_M`, `f16`, `--explain before` | **79.0%** | **89.6%** | **94.4%** | **91.2%** | 100.0% | 1.4% | 0.0% | 803.7s | 0.62 | no |
+| `Qwen3.5-0.8B-ft-decision-8k` | `Q8_0`, `/v1/systemone` (closed-set) | 52.2% | 62.0% | 76.0% | 79.6% | **100.0%** | 1.4% | **0.0%** | **43.3s** | **11.55** | **yes** |
+
+*By difficulty (`Qwen3.5-0.8B-ft-decision-8k`):* `common` **78.8% Accept** · `niche` 60.8% · `tricky` 50.5%.
+
+### Threshold Calibration Sweep (`Tier 1 Auto-Accept` vs `Tier 2 Escalate`)
+| Min Conf | Min Margin | Auto-Accept | Coverage | Exact Prec | Accept Prec | Top-Level Prec | Escalated |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0.50 | 0.10 | 390/500 | 78.0% | 56.4% | 65.9% | 78.2% | 110 (22.0%) |
+| 0.65 | 0.10 | 296/500 | 59.2% | 57.8% | 66.9% | 78.0% | 204 (40.8%) |
+| 0.75 | 0.10 | 242/500 | 48.4% | 58.3% | 67.8% | 78.1% | 258 (51.6%) |
+| 0.85 | 0.10 | 180/500 | 36.0% | 62.8% | 71.1% | 80.0% | 320 (64.0%) |
+| 0.90 | 0.10 | 139/500 | 27.8% | 66.2% | 74.8% | 82.0% | 361 (72.2%) |
+
+**Takeaway:** `/v1/systemone` is **18.6× faster** than `Qwen3.5-4B Q5_K_M` (`43.3s` vs `803.7s`, **~4s daily**), zero `"NEW"` hallucinations, and `100.0%` valid RE2. However, the **zero-shot `0.8B`** model tops out at `74.8%` Accept precision even at `minConf=0.90` — so we should **keep `Qwen3.5-4B Q5_K_M` as the production default** on `main` for now, and treat this **`/v1/systemone` architecture as the prime target for Phase E fine-tuning** (2k–4k verified AW rows).
 
 ---
 

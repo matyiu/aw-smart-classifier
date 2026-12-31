@@ -118,6 +118,7 @@ func main() {
 			dcfg.HFRepo = *decisionModel
 			dcfg.HFFile = *decisionFile
 		}
+		dcfg.ExtraArgs = append(append([]string(nil), dcfg.ExtraArgs...), "-b", "2048", "-ub", "2048")
 		if err := executeDecisionEval(ctx, dcfg, *evalDatasetPath, *evalOut, *asJSON); err != nil {
 			fatalf("decision eval failed: %v", err)
 		}

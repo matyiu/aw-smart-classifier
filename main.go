@@ -35,6 +35,9 @@ func main() {
 	flashAttn := flag.String("flash-attn", "on", "Flash attention mode (on/off/auto)")
 	cacheType := flag.String("cache-type", "q4_0", "KV cache quantization type (q4_0, q8_0, f16)")
 	explain := flag.String("explain", "none", "Include reason field in LLM output: none, before, or after")
+	reasoning := flag.String("reasoning", "", "llama-server --reasoning mode: on, off, or auto")
+	reasoningBudget := flag.Int("reasoning-budget", -1, "llama-server --reasoning-budget token limit (0 for immediate end)")
+	chatTemplateKwargs := flag.String("chat-template-kwargs", "", "llama-server --chat-template-kwargs JSON string")
 	ollamaURL := flag.String("ollama-url", "http://127.0.0.1:11434", "Ollama API URL")
 
 	backupDir := flag.String("backup-dir", ".", "Directory for timestamped AW class backups")
@@ -46,6 +49,13 @@ func main() {
 	evalOut := flag.String("eval-out", "", "Save benchmark EvalReport JSON to path")
 	comparePaths := flag.String("compare", "", "Comma-separated eval report JSON paths to compare")
 	flag.Parse()
+
+	hasReasoningBudget := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "reasoning-budget" {
+			hasReasoningBudget = true
+		}
+	})
 
 	if *comparePaths != "" {
 		if err := runCompare(*comparePaths); err != nil {
@@ -59,6 +69,9 @@ func main() {
 	}
 	if *explain != "none" && *explain != "before" && *explain != "after" {
 		fatalf("invalid --explain %q (expected none, before, or after)", *explain)
+	}
+	if *reasoning != "" && *reasoning != "on" && *reasoning != "off" && *reasoning != "auto" {
+		fatalf("invalid --reasoning %q (expected on, off, or auto)", *reasoning)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -78,10 +91,14 @@ func main() {
 		CtxSize:     *ctxSize,
 		GPULayers:   *ngl,
 		FlashAttn:   *flashAttn,
-		CacheType:   *cacheType,
-		Explain:     *explain,
-		OllamaURL:   *ollamaURL,
-		OllamaModel: *model,
+		CacheType:          *cacheType,
+		Explain:            *explain,
+		Reasoning:          *reasoning,
+		ReasoningBudget:    *reasoningBudget,
+		HasReasoningBudget: hasReasoningBudget,
+		ChatTemplateKwargs: *chatTemplateKwargs,
+		OllamaURL:          *ollamaURL,
+		OllamaModel:        *model,
 	}
 
 	if *runEvalMode {

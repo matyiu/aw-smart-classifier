@@ -82,6 +82,34 @@ func TestBuildLlamaArgs(t *testing.T) {
 				"--port", "8083",
 			},
 		},
+		{
+			name: "reasoning and chat template kwargs",
+			cfg: EngineConfig{
+				ModelPath:          "/models/qwen.gguf",
+				CtxSize:            4096,
+				CacheType:          "f16",
+				Reasoning:          "off",
+				ReasoningBudget:    0,
+				HasReasoningBudget: true,
+				ChatTemplateKwargs: `{"enable_thinking":false}`,
+			},
+			port: 8084,
+			want: []string{
+				"-m", "/models/qwen.gguf",
+				"--no-mmproj",
+				"-np", "1",
+				"-c", "4096",
+				"-ngl", "99",
+				"-fa", "on",
+				"-ctk", "f16",
+				"-ctv", "f16",
+				"--host", "127.0.0.1",
+				"--port", "8084",
+				"--reasoning", "off",
+				"--reasoning-budget", "0",
+				"--chat-template-kwargs", `{"enable_thinking":false}`,
+			},
+		},
 	}
 
 	for _, tc := range tests {

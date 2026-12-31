@@ -47,9 +47,13 @@ type EngineConfig struct {
 	CtxSize     int
 	GPULayers   int
 	FlashAttn   string
-	CacheType   string
-	Explain     string
-	ExtraArgs   []string
+	CacheType          string
+	Explain            string
+	Reasoning          string
+	ReasoningBudget    int
+	HasReasoningBudget bool
+	ChatTemplateKwargs string
+	ExtraArgs          []string
 	OllamaURL   string
 	OllamaModel string
 }
@@ -573,6 +577,15 @@ func BuildLlamaArgs(cfg EngineConfig, port int) []string {
 		"--host", "127.0.0.1",
 		"--port", strconv.Itoa(port),
 	)
+	if cfg.Reasoning != "" {
+		args = append(args, "--reasoning", cfg.Reasoning)
+	}
+	if cfg.HasReasoningBudget {
+		args = append(args, "--reasoning-budget", strconv.Itoa(cfg.ReasoningBudget))
+	}
+	if cfg.ChatTemplateKwargs != "" {
+		args = append(args, "--chat-template-kwargs", cfg.ChatTemplateKwargs)
+	}
 	if len(cfg.ExtraArgs) > 0 {
 		args = append(args, cfg.ExtraArgs...)
 	}

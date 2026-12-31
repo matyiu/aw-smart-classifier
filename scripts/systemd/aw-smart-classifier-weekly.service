@@ -1,0 +1,8 @@
+[Unit]
+Description=Weekly ActivityWatch deep classification prompt (Qwen3.5-4B Q5_K_M)
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+Environment=AW_SC_APPLY=0
+ExecStart=/home/rjeffvalle/Projects/aw-smart-classifier/scripts/aw-weekly-prompt.sh

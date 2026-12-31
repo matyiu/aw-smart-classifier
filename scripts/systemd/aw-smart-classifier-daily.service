@@ -1,0 +1,8 @@
+[Unit]
+Description=Daily fast ActivityWatch classification (T-Decision-1-2B-SystemOne)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=AW_SC_APPLY=0
+ExecStart=/home/rjeffvalle/Projects/aw-smart-classifier/scripts/aw-daily-classify.sh

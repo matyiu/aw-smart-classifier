@@ -169,6 +169,27 @@ func main() {
 		return
 	}
 
+	categories := make([][]string, 0, len(classes))
+	for _, c := range classes {
+		if len(c.Name) > 0 {
+			categories = append(categories, c.Name)
+		}
+	}
+
+	if *decisionModel != "" {
+		dcfg := cfg
+		dcfg.Model = *decisionModel
+		if *decisionFile != "" {
+			dcfg.HFRepo = *decisionModel
+			dcfg.HFFile = *decisionFile
+		}
+		dcfg.ExtraArgs = append(append([]string(nil), dcfg.ExtraArgs...), "-b", "2048", "-ub", "2048")
+		if err := runLiveDecision(ctx, dcfg, client, classes, categories, report, items, scanElapsed, *backupDir, *decisionConf, *decisionMargin, *apply, *asJSON); err != nil {
+			fatalf("live decision failed: %v", err)
+		}
+		return
+	}
+
 	eng, err := NewEngine(cfg)
 	if err != nil {
 		fatalf("init engine: %v", err)
@@ -177,13 +198,6 @@ func main() {
 		fatalf("start engine: %v", err)
 	}
 	defer func() { _ = eng.Close() }()
-
-	categories := make([][]string, 0, len(classes))
-	for _, c := range classes {
-		if len(c.Name) > 0 {
-			categories = append(categories, c.Name)
-		}
-	}
 
 	llmStart := time.Now()
 	rawProposals, batches, err := RunBatches(ctx, eng, *mode, categories, items, *batchSize, *explain)
@@ -241,6 +255,91 @@ func main() {
 	} else {
 		fmt.Printf("\nDry run only. Re-run with --apply to update ActivityWatch (writes backup first).\n")
 	}
+}
+
+func runLiveDecision(ctx context.Context, cfg EngineConfig, client *AWClient, classes []AwClass, categories [][]string, report AuditReport, items []ItemSummary, scanElapsed time.Duration, backupDir string, minConf, minMargin float64, apply, asJSON bool) error {
+	eng, err := NewEngine(cfg)
+	if err != nil {
+		return err
+	}
+	if err := eng.Start(ctx); err != nil {
+		return err
+	}
+	defer func() { _ = eng.Close() }()
+
+	ls, ok := eng.(*LlamaServerEngine)
+	if !ok {
+		return fmt.Errorf("decision mode requires llama-server engine")
+	}
+
+	httpClient := &http.Client{Timeout: 2 * time.Minute}
+	llmStart := time.Now()
+	var rawProposals []Proposal
+	var deferred []DecisionResult
+	for _, it := range items {
+		dec, err := ClassifyWithSystemOne(ctx, httpClient, ls.BaseURL(), cfg.Model, it, categories)
+		if err != nil {
+			return fmt.Errorf("classify %s: %w", it.Key, err)
+		}
+		if ShouldAcceptDecision(dec, minConf, minMargin) {
+			rawProposals = append(rawProposals, Proposal{
+				Key:      it.Key,
+				Action:   "assign",
+				Category: dec.Category,
+				Regex:    BuildDeterministicRegex(it.Key, it.Source),
+				Reason:   fmt.Sprintf("conf=%.2f margin=%.2f", dec.Confidence, dec.Margin),
+			})
+		} else {
+			deferred = append(deferred, dec)
+		}
+	}
+	llmElapsed := time.Since(llmStart)
+
+	valid, rejected := ValidateProposals(rawProposals)
+	merged := MergeClasses(classes, valid)
+
+	var backupPath string
+	if apply && len(valid) > 0 {
+		backupPath, err = client.ApplyClasses(ctx, backupDir, merged)
+		if err != nil {
+			return err
+		}
+	}
+
+	if asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(map[string]any{
+			"scan_seconds": scanElapsed.Seconds(),
+			"llm_seconds":  llmElapsed.Seconds(),
+			"total_events": report.TotalEvents,
+			"proposals":    valid,
+			"rejected":     rejected,
+			"deferred":     deferred,
+			"applied":      apply && backupPath != "",
+			"backup_path":  backupPath,
+		})
+	}
+
+	fmt.Printf("Scanned %d events in %s (%.1f%% uncategorized) | %d items scored in %s\n",
+		report.TotalEvents, scanElapsed.Round(time.Millisecond), uncatPct(report), len(items), llmElapsed.Round(time.Millisecond))
+	fmt.Printf("\nAuto-accepted (conf>=%.2f, margin>=%.2f): %d | Deferred for weekly LLM: %d | Rejected: %d\n",
+		minConf, minMargin, len(valid), len(deferred), len(rejected))
+	for _, p := range valid {
+		fmt.Printf("  [assign] %s -> %s  /%s/  (%s)\n", p.Key, strings.Join(p.Category, " > "), p.Regex, p.Reason)
+	}
+	for _, d := range deferred {
+		fmt.Printf("  [defer]  %s  best=%s  (conf=%.2f margin=%.2f)\n", d.Key, strings.Join(d.Category, " > "), d.Confidence, d.Margin)
+	}
+	for _, r := range rejected {
+		fmt.Printf("  [rejected] %s: %s\n", r.Proposal.Key, r.Reason)
+	}
+	if backupPath != "" {
+		fmt.Printf("\nApplied updated classes. Backup written to: %s\n", backupPath)
+	} else {
+		fmt.Printf("\nDry run only. Re-run with --apply to update ActivityWatch (writes backup first).\n")
+	}
+	return nil
 }
 
 func executeHybridEval(ctx context.Context, t1Cfg, t2Cfg EngineConfig, datasetPath, outPath string, batchSize int, minConf, minMargin float64, asJSON bool) error {

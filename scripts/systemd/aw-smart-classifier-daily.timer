@@ -1,0 +1,10 @@
+[Unit]
+Description=Run daily ActivityWatch fast classification
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=2m
+
+[Install]
+WantedBy=timers.target

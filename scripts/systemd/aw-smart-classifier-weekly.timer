@@ -1,0 +1,10 @@
+[Unit]
+Description=Prompt weekly for ActivityWatch deep GPU classification
+
+[Timer]
+OnCalendar=weekly
+Persistent=true
+OnBootSec=2m
+
+[Install]
+WantedBy=timers.target

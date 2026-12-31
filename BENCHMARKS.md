@@ -7,7 +7,7 @@ All runs use the 500-item synthetic dataset (`testdata/benchmark_dataset.json`) 
 ## Table of Contents
 - [What the Metrics Mean](#what-the-metrics-mean)
 - [Winner](#winner)
-- [v6 — `Qwen3.5-4B` Quant × KV Cache × Reasoning-Off *(in progress)*](#v6--qwen35-4b-quant--kv-cache--reasoning-off-in-progress)
+- [v6 — `Qwen3.5-4B` Quant × KV Cache × Reasoning-Off](#v6--qwen35-4b-quant--kv-cache--reasoning-off)
 - [Progression (`Qwen3.5-4B`, `b12 q4_0`)](#progression-qwen35-4b-b12-q4_0)
 - [v5 — `--explain` A/B Test (`before` vs `after` vs `none`)](#v5----explain-ab-test-before-vs-after-vs-none)
 - [Full 6-Run Tables (`v1–v4`)](#full-6-run-tables-v1v4)
@@ -29,31 +29,36 @@ All runs use the 500-item synthetic dataset (`testdata/benchmark_dataset.json`) 
 > **Single-run numbers (`n = 1`):** Each row is one local run. Use the [Colab 5× runner](./scripts/benchmarks/colab/README.md) for median ± IQR before publishing close comparisons.
 
 ## Winner
-**`unsloth/Qwen3.5-4B-GGUF:Q4_K_M` · `--batch-size 12 --ctx 4096 --cache-type q4_0 --explain before`**
+**`unsloth/Qwen3.5-4B-GGUF:Q5_K_M` · `--batch-size 12 --ctx 4096 --cache-type f16 --explain before`**
 
-- **Accuracy:** **84.8% Accept** · **92.4% Top-Level** · **75.4% Exact** · **89.4% Action** · **1.4% FP** · **0.0% Missing** · **100.0% valid RE2**
-- **Speed:** `521.3s` for 500 items (**~31–52s** for a 30–50 item daily run)
-- **Fast alternative:** `--explain none` gets **82.4% Accept** / **89.4% Top-Level** in `338.5s` (**~20–34s** daily)
+- **Accuracy:** **89.6% Accept** · **94.4% Top-Level** · **79.0% Exact** · **91.2% Action** · **1.4% FP** · **0.0% Missing** · **100.0% valid RE2**
+- **Speed:** `803.7s` for 500 items (**~48–80s** for a 30–50 item daily run)
+- **Fast balanced alternative:** `Q4_K_M` + `--cache-type f16 --explain before` gets **86.0% Accept / 92.2% Top-Level / 76.4% Exact** in `521.0s` (**~31–52s** daily)
+- **Fastest alternative:** `Q4_K_M` + `--cache-type q4_0 --explain none` gets **82.4% Accept** / **89.4% Top-Level** in `338.5s` (**~20–34s** daily)
 
 ---
 
-## v6 — `Qwen3.5-4B` Quant × KV Cache × Reasoning-Off *(in progress)*
-Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `--batch-size 12 --ctx 4096 --fa on --no-mmproj -np 1`. Pass 1 runs `--explain none` first to isolate each upgrade cleanly; Pass 2 runs `--explain before` to test stacking with the scratchpad.
+## v6 — `Qwen3.5-4B` Quant × KV Cache × Reasoning-Off
+Single local run (`n = 1`) on RTX 3050 Laptop (4 GB VRAM), `--batch-size 12 --ctx 4096 --fa on --no-mmproj -np 1`. Pass 1 ran `--explain none` first to isolate each upgrade cleanly; Pass 2 ran `--explain before` to test stacking with the scratchpad.
 
-| Pass | Quant | KV Cache | Flags | Exact | Accept | Top-Level | Action | FP | Missing | Elapsed | Status |
+| Pass | Quant | KV Cache | Flags | Exact | Accept | Top-Level | Action | FP | Missing | Elapsed | Notes |
 |---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|
-| `none` | `Q4_K_M` *(baseline v4)* | `q4_0` | — | 72.6% | 82.4% | 89.4% | 82.8% | 1.4% | 0.0% | 338.5s | Reference |
-| `none` | `Q4_K_M` | `f16` | — | — | — | — | — | — | — | — | Running |
-| `none` | `UD-Q4_K_XL` | `f16` | — | — | — | — | — | — | — | — | Queued |
-| `none` | `Q5_K_S` | `f16` | — | — | — | — | — | — | — | — | Queued |
-| `none` | `Q5_K_M` | `f16` | VRAM-gated | — | — | — | — | — | — | — | Queued |
-| `none` | *best quant* | `f16` | `--reasoning off --reasoning-budget 0` | — | — | — | — | — | — | — | Queued |
-| `before` | `Q4_K_M` *(baseline v5)* | `q4_0` | — | **75.4%** | **84.8%** | **92.4%** | **89.4%** | 1.4% | 0.0% | 521.3s | Reference |
-| `before` | `Q4_K_M` | `f16` | — | — | — | — | — | — | — | — | Queued |
-| `before` | `UD-Q4_K_XL` | `f16` | — | — | — | — | — | — | — | — | Queued |
-| `before` | `Q5_K_S` | `f16` | — | — | — | — | — | — | — | — | Queued |
-| `before` | `Q5_K_M` | `f16` | VRAM-gated | — | — | — | — | — | — | — | Queued |
-| `before` | *best quant* | `f16` | `--reasoning off --reasoning-budget 0` | — | — | — | — | — | — | — | Queued |
+| **`before`** | **`Q5_K_M`** | **`f16`** | — | 79.0% | **89.6%** | **94.4%** | 91.2% | **1.4%** | **0.0%** | 803.7s | **New winner (+4.8% Accept vs v5)** |
+| `before` | `Q5_K_M` | `f16` | `--reasoning off --reasoning-budget 0` | 79.0% | 89.6% | 94.4% | 91.2% | 1.4% | 0.0% | 805.4s | Identical to default |
+| `before` | `Q5_K_S` | `f16` | — | **79.8%** | 88.4% | 93.8% | 88.6% | 1.4% | 0.0% | 797.7s | Highest Exact (+4.4% vs v5) |
+| `before` | `Q4_K_M` | `f16` | — | 76.4% | 86.0% | 92.2% | 90.6% | 1.4% | 0.0% | **521.0s** | Best speed/accuracy balance |
+| `before` | `UD-Q4_K_XL` | `f16` | — | 76.4% | 85.8% | 92.0% | **92.4%** | 1.4% | 0.0% | 738.3s | Highest Action; tight VRAM |
+| `before` | `Q4_K_M` *(v5)* | `q4_0` | — | 75.4% | 84.8% | 92.4% | 89.4% | 1.4% | 0.0% | 521.3s | Previous baseline |
+| `none` | `Q4_K_M` *(v4)* | `q4_0` | — | 72.6% | 82.4% | 89.4% | 82.8% | 1.4% | 0.0% | 338.5s | Reference |
+| `none` | `Q5_K_M` | `f16` | — | 71.2% | 82.2% | 90.0% | 84.6% | 1.4% | 0.0% | 544.4s | Pass-1 winner (Top/Action) |
+| `none` | `Q5_K_M` | `f16` | `--reasoning off --reasoning-budget 0` | 71.2% | 82.2% | 90.0% | 84.6% | 1.4% | 0.0% | 551.4s | Identical to default |
+| `none` | `Q5_K_S` | `f16` | — | 72.0% | 81.8% | 89.8% | 83.4% | 1.4% | 0.0% | 510.6s | Clean GPU fit |
+| `none` | `Q4_K_M` | `f16` | — | 71.2% | 81.4% | 88.8% | 81.4% | 1.4% | 0.0% | **293.1s** | Fastest 500-item run |
+| `none` | `UD-Q4_K_XL` | `f16` | — | — | — | — | — | — | — | — | OOM (~75 MiB short) |
+
+**Takeaways:**
+- **Quant + KV cache compound powerfully with `--explain before`:** `Q5_K_M + f16` jumped from **84.8% → 89.6% Accept** (+4.8%) and **92.4% → 94.4% Top-Level** (+2.0%), essentially reaching the 90% Accept target zero-shot on a 4 GB laptop GPU.
+- **`--reasoning off --reasoning-budget 0` is redundant** when `CompleteJSON` already sends `chat_template_kwargs: {"enable_thinking": false}` — both Pass 1 and Pass 2 produced bit-for-bit identical scores.
 
 ---
 
